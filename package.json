@@ -23,7 +23,7 @@
     "type": "git",
     "url": "git+https://github.com/ferrovynjs/ferrovyn.js.git"
   },
-  "homepage": "https://github.com/ferrovynjs/ferrovyn.js#readme",
+  "homepage": "https://ferrovyn.js.org",
   "bugs": {
     "url": "https://github.com/ferrovynjs/ferrovyn.js/issues"
   },
