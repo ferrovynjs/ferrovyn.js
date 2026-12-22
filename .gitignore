@@ -1,0 +1,7 @@
+node_modules/
+*.log
+.env
+bot-keys.json
+*-keys.json
+*.pins.json
+.DS_Store

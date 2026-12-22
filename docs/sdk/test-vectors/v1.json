@@ -1,0 +1,587 @@
+{
+  "auth": [
+    {
+      "identity": "alice",
+      "message_hex": "666572726974652d617574682d7631002c00000000000000427763484277634842776348427763484277634842776348427763484277634842776348427763484277633d0500000000000000616c696365",
+      "nonce": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "sig": "FJknQLvS4buZJN+YD8mXJV9XBaG/4wcV8V6t8Xwi3RsVNtwKW87dZ9hwzg+iqJuX+eafSFSFGditLPHnQmeOBQ==",
+      "username": "Alice"
+    },
+    {
+      "identity": "pingbot",
+      "message_hex": "666572726974652d617574682d7631002c00000000000000427763484277634842776348427763484277634842776348427763484277634842776348427763484277633d0800000000000000626f742334323432",
+      "nonce": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "sig": "gFUK8u7OL0vcNER4YNHE1244oq3WiNmrrtI0pLduONq5fz734wUwbrH9UO7ySWVMFSpmixn/j2vRLs+aoBpKCQ==",
+      "username": "bot#4242"
+    }
+  ],
+  "call_codes": [
+    {
+      "channel": 42,
+      "code": "08711 57230 28556 23412",
+      "members": [
+        {
+          "sign_pk": "o/mffOObZzjs4cOXzx5tA22afyjrkD9dm4gvR0BOB7U=",
+          "user_id": 1001
+        },
+        {
+          "sign_pk": "vMShIN2AwQdBWR7dfBaWgcqIpAVcXdJ3tiF7fgj+h68=",
+          "user_id": 1002
+        },
+        {
+          "sign_pk": "WNW1nSZcDQ9rITBlryVpmh9+Z+M9hD3sZcdyjegQHV0=",
+          "user_id": 4242
+        }
+      ]
+    }
+  ],
+  "encoding": "Binary values are standard base64 with padding; *_hex fields are lowercase hex. User ids are i64 (little-endian where they enter hashes).",
+  "envelopes": [
+    {
+      "context": "msg:42",
+      "description": "channel message from alice, sealed for alice, bob and pingbot",
+      "envelope": {
+        "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+        "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+        "keys": [
+          {
+            "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+            "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+            "recipient": 1001
+          },
+          {
+            "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+            "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+            "recipient": 1002
+          },
+          {
+            "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+            "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+        "sender": 1001,
+        "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+        "v": 1
+      },
+      "not_for": [
+        "carol"
+      ],
+      "opens_for": [
+        "alice",
+        "bob",
+        "pingbot"
+      ],
+      "plaintext_utf8": "{\"text\":\"hello from the test vectors ✓\",\"ts\":1765000000000}",
+      "sender": "alice"
+    },
+    {
+      "context": "msg:42",
+      "description": "bot reply, sealed for alice and pingbot",
+      "envelope": {
+        "ct": "fBrHHYgR7GJM+zLjwBmTrRQYicY2OegJh6DzgRR8mVnri9eFNXpKzRz7GuwbqoOcdXYxFHFTIwsoCud9sieXLKVD9P/v3OcZyWnzapgkn40p1A==",
+        "eph_pk": "pShD2kBHZF9RE9K2uEv8bXRfaU+xzNqjl3IfbJVOkVA=",
+        "keys": [
+          {
+            "key": "gyPdIIleJRWQ/RoKU0Vza2iYgfRki9QDrsMS014WSQ4DhA6uVDGwKJHNyH1aMG7I",
+            "nonce": "cC5Oz8w4itIzDDclsLeKiTrycb2La0SY",
+            "recipient": 1001
+          },
+          {
+            "key": "9AbQR81VCv0RlLoKYkfWVy13sV7QtIVJhTdlQanL1ouzowf7LsXTW1FwXEDzUNkR",
+            "nonce": "AER6IwpjydqkQJ4JT9OH3z7GrHKBjK7q",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "XqSX0r0OaioChS4/4MVM/hQ3QnaNVcix",
+        "sender": 4242,
+        "sig": "9pv2i5em+FLFSb9mZjueGbp+ejVOtpas4M+rjhvmCJvnnEIQOBN9SXePK2u/o4xd6K5Ylwqtf4LfgjpZxwp/BQ==",
+        "v": 1
+      },
+      "not_for": [
+        "bob",
+        "carol"
+      ],
+      "opens_for": [
+        "alice",
+        "pingbot"
+      ],
+      "plaintext_utf8": "{\"text\":\"pong\",\"ts\":1765000000500,\"reply\":{\"id\":77,\"author\":1001}}",
+      "sender": "pingbot"
+    },
+    {
+      "context": "sig:1001:1002",
+      "description": "WebRTC signaling from alice to bob",
+      "envelope": {
+        "ct": "KxVv+zfBq8iA4nAjkyxhBJQHnODH5GES8Lt43132DI3qfmtpnhHp880kXkX6l5FpDabkvoEuYsdOuJA8",
+        "eph_pk": "QAS5RaFLqGqxwuIp5MepH5j+88LCNXqvXGFysvJvuzw=",
+        "keys": [
+          {
+            "key": "YSSJ+KZuFwO0eIgXlZCIuE3j3Z6fcQtW/hCWIOw4GB78fVwR9uR0lACa8xMxnMRZ",
+            "nonce": "XSplSaEI2N1Zg8Fn6LpAR6p0WzBLUHql",
+            "recipient": 1002
+          }
+        ],
+        "nonce": "ExnOcWKiZFcZoCaGFo1Ak/mKqRcu7iw3",
+        "sender": 1001,
+        "sig": "6OQGUwVoViHkZvhtADZ2n5A9X7w74j4rqxAqhiYIVciV4pTbhmTfw1f/CYRsWKNnFl1CnwVPTQ801K+sPOSsAA==",
+        "v": 1
+      },
+      "not_for": [
+        "alice",
+        "carol"
+      ],
+      "opens_for": [
+        "bob"
+      ],
+      "plaintext_utf8": "{\"data\":{\"kind\":\"hello\"},\"ts\":1765000000000}",
+      "sender": "alice"
+    }
+  ],
+  "format": "ferrovyn-sdk-test-vectors",
+  "frames": {
+    "client": [
+      {
+        "dh_pk": "LJb9kqXAcn9bh6qD1VvmsIYnfIpMXCL1Myt56Sol1Q4=",
+        "key_sig": "zLMKs7mblndfU1xm4P6kfuvmeGIjOewacTFechc0oaffBVR1eblbAfKKXyJ4O0x7M7UV+ZrCnjw2e+32UvH5Ag==",
+        "sig": "gFUK8u7OL0vcNER4YNHE1244oq3WiNmrrtI0pLduONq5fz734wUwbrH9UO7ySWVMFSpmixn/j2vRLs+aoBpKCQ==",
+        "sign_pk": "WNW1nSZcDQ9rITBlryVpmh9+Z+M9hD3sZcdyjegQHV0=",
+        "t": "bot_auth",
+        "token": "4242.TEST-ONLY-NOT-A-REAL-TOKEN"
+      },
+      {
+        "t": "ping"
+      },
+      {
+        "channel_id": 42,
+        "envelope": {
+          "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+          "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+          "keys": [
+            {
+              "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+              "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+              "recipient": 1001
+            },
+            {
+              "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+              "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+              "recipient": 1002
+            },
+            {
+              "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+              "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+              "recipient": 4242
+            }
+          ],
+          "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+          "sender": 1001,
+          "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+          "v": 1
+        },
+        "t": "send_message"
+      },
+      {
+        "commands": [
+          {
+            "description": "Roll a die",
+            "name": "roll",
+            "options": [
+              {
+                "description": "How many sides",
+                "kind": "integer",
+                "name": "sides",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "t": "set_commands"
+      },
+      {
+        "before": null,
+        "channel_id": 42,
+        "t": "fetch_history"
+      }
+    ],
+    "server": [
+      {
+        "nonce": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+        "protocol": 3,
+        "server_name": "Ferrovyn",
+        "signup": {
+          "email": false,
+          "invite_only": false,
+          "turnstile_site_key": null
+        },
+        "t": "challenge"
+      },
+      {
+        "t": "pong"
+      },
+      {
+        "code": 10003,
+        "message": "You're sending messages too quickly. Slow down a little.",
+        "t": "error"
+      },
+      {
+        "message": {
+          "channel_id": 42,
+          "created": 1765000000100,
+          "edited": null,
+          "envelope": {
+            "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+            "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+            "keys": [
+              {
+                "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+                "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+                "recipient": 1001
+              },
+              {
+                "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+                "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+                "recipient": 1002
+              },
+              {
+                "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+                "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+                "recipient": 4242
+              }
+            ],
+            "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+            "sender": 1001,
+            "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+            "v": 1
+          },
+          "id": 77,
+          "reactions": [],
+          "sender_id": 1001
+        },
+        "t": "message"
+      }
+    ]
+  },
+  "identities": [
+    {
+      "dh_pk": "eUmdfQ4X9Wn0y3WQ25t0EtmJM3T9qBxDnKAC6hduHGs=",
+      "dh_sk": "mrfU8Q4rSGWCn7zZ9hMwTWqHpMHe+xg1Um+MqcbjAB0=",
+      "fingerprint": "4FE7 7536 D604 DC93 FFC0 F612 8E86 2A7C 6357 AC2B",
+      "key_sig": "N0Vj1qEPEfQngWNgCYSa5ZzOUnjKV/7bh/tF+geRwd13y2s1AqxN45a2fKE5vRj3WNvSVhZ+OzpPJbkXo9RHCw==",
+      "name": "alice",
+      "sign_pk": "o/mffOObZzjs4cOXzx5tA22afyjrkD9dm4gvR0BOB7U=",
+      "sign_sk": "NlNwjarH5AEeO1h1kq/M6QYjQF16l7TR7gsoRWJ/nLk=",
+      "user_id": 1001
+    },
+    {
+      "dh_pk": "3+8h8r7t3fPosVwmxr9gs/bFzdEkbpZkqMg7j5mGXh8=",
+      "dh_sk": "z+wJJkNgfZq31PEOK0hlgp+82fYTME1qh6TB3vsYNVI=",
+      "fingerprint": "C574 28C7 7E0C 6F10 8A4D 8254 B406 A9D2 8029 7B7D",
+      "key_sig": "mXFL2lj1AIMdnyG3Seaf6VmPlkbsStPwgv/BMH++NOojchjIJT0UnsMmAOspXjzDSOoGYb/Pi6rIXI6Oin+DAw==",
+      "name": "bob",
+      "sign_pk": "vMShIN2AwQdBWR7dfBaWgcqIpAVcXdJ3tiF7fgj+h68=",
+      "sign_sk": "a4ilwt/8GTZTcI2qx+QBHjtYdZKvzOkGI0Bdepe00e4=",
+      "user_id": 1002
+    },
+    {
+      "dh_pk": "JbkuUqeIDl0plI/pHuARVSSvefIfHuCTC37YwSUJ8E4=",
+      "dh_sk": "BCE+W3iVss/sCSZDYH2at9TxDitIZYKfvNn2EzBNaoc=",
+      "fingerprint": "D19C 5F57 22A7 005F 59F0 41B6 3D53 CFE9 93A1 4F20",
+      "key_sig": "l77dn3VyhgNE7NttxTxM52mEp78hp4HEhQImaD8S9ixQfWebl8u5BBCL6wc//Wgah7yj51k9TRf4uN3b45AoBg==",
+      "name": "carol",
+      "sign_pk": "y/J67XWYWq3g0tftRg+oyWmNU8iipIgpMAYcp9hOYzA=",
+      "sign_sk": "oL3a9xQxTmuIpcLf/Bk2U3CNqsfkAR47WHWSr8zpBiM=",
+      "user_id": 1003
+    },
+    {
+      "dh_pk": "LJb9kqXAcn9bh6qD1VvmsIYnfIpMXCL1Myt56Sol1Q4=",
+      "dh_sk": "OVZzkK3K5wQhPlt4lbLP7AkmQ2B9mrfU8Q4rSGWCn7w=",
+      "fingerprint": "B4C5 75B3 C862 07F1 24CC 8A9E C502 A148 0AE6 E664",
+      "key_sig": "zLMKs7mblndfU1xm4P6kfuvmeGIjOewacTFechc0oaffBVR1eblbAfKKXyJ4O0x7M7UV+ZrCnjw2e+32UvH5Ag==",
+      "name": "pingbot",
+      "sign_pk": "WNW1nSZcDQ9rITBlryVpmh9+Z+M9hD3sZcdyjegQHV0=",
+      "sign_sk": "1fIPLElmg6C92vcUMU5riKXC3/wZNlNwjarH5AEeO1g=",
+      "user_id": 4242
+    }
+  ],
+  "must_fail": [
+    {
+      "context": "msg:42",
+      "description": "ciphertext bit flipped (signature covers it)",
+      "envelope": {
+        "ct": "OaeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+        "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+        "keys": [
+          {
+            "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+            "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+            "recipient": 1001
+          },
+          {
+            "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+            "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+            "recipient": 1002
+          },
+          {
+            "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+            "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+        "sender": 1001,
+        "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+        "v": 1
+      },
+      "open_as": "bob",
+      "sender": "alice"
+    },
+    {
+      "context": "msg:42",
+      "description": "wrapped key's recipient id changed",
+      "envelope": {
+        "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+        "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+        "keys": [
+          {
+            "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+            "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+            "recipient": 1001
+          },
+          {
+            "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+            "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+            "recipient": 9999
+          },
+          {
+            "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+            "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+        "sender": 1001,
+        "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+        "v": 1
+      },
+      "open_as": "bob",
+      "sender": "alice"
+    },
+    {
+      "context": "msg:43",
+      "description": "replayed into another channel",
+      "envelope": {
+        "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+        "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+        "keys": [
+          {
+            "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+            "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+            "recipient": 1001
+          },
+          {
+            "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+            "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+            "recipient": 1002
+          },
+          {
+            "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+            "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+        "sender": 1001,
+        "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+        "v": 1
+      },
+      "open_as": "bob",
+      "sender": "alice"
+    },
+    {
+      "context": "msg:42",
+      "description": "claims a different sender key",
+      "envelope": {
+        "ct": "OKeiLdhO0piN64s17Z43pqYnNt++pXyGCyMt8D48l6HIEK5C1hOnNkl+epQFsMRRfvgqCfCEdPeAE6QA1/5lMARBTDQXPpeOt+5MNl4=",
+        "eph_pk": "dvZVA6sK3b0MFtPMkBHpEelNkTUHRLCaLsG/FRrgJh0=",
+        "keys": [
+          {
+            "key": "r6b6xdOxQyDFmEh//JTq1MRZKi0RlWTEBogOAPofgbjrYbqZiKwElXHqO2QU157U",
+            "nonce": "m+sfllatWV/itUe9xVdcgXCGp9fMV/eX",
+            "recipient": 1001
+          },
+          {
+            "key": "TXKgSmzf32zNm+fIHzij37wtMAdQPZ+bms+Gs4rTYAilDKAed4+gmiXBfP1be7ph",
+            "nonce": "3n8RFtDqoez6s511233rdHzKKcNKFkbx",
+            "recipient": 1002
+          },
+          {
+            "key": "Do6fKSN7x1ueobWp3UrwIDD1L2JN9A3x9p/WNYI8+1fSMJz4E7SvC/ASr993pEV9",
+            "nonce": "hM+2JT3j088vVcL9V1lthX8Gd9/cnEyv",
+            "recipient": 4242
+          }
+        ],
+        "nonce": "/n5Rc2m41XZBrcjW/77LqNoRMo8i93ka",
+        "sender": 1001,
+        "sig": "dfZTQpT+5UlyrqhMGNpzVOcNdlvFzb4UMI59uv2fAkKF/sN7VnEwrbc1yL2Ze4OlmfwYFLfD0uRk9x1hY4M/DQ==",
+        "v": 1
+      },
+      "open_as": "bob",
+      "sender": "carol"
+    }
+  ],
+  "permissions": {
+    "cases": [
+      {
+        "description": "owner gets everything",
+        "expected": 134217727,
+        "member_roles": [],
+        "overrides": [],
+        "user_id": 1
+      },
+      {
+        "description": "plain member gets @everyone",
+        "expected": 37870727,
+        "member_roles": [],
+        "overrides": [],
+        "user_id": 2
+      },
+      {
+        "description": "a role adds bits",
+        "expected": 37870799,
+        "member_roles": [
+          10
+        ],
+        "overrides": [],
+        "user_id": 2
+      },
+      {
+        "description": "administrator role gets everything, overrides ignored",
+        "expected": 134217727,
+        "member_roles": [
+          11
+        ],
+        "overrides": [
+          {
+            "allow": 0,
+            "deny": 1,
+            "id": 0,
+            "kind": "everyone"
+          }
+        ],
+        "user_id": 2
+      },
+      {
+        "description": "@everyone deny of view hides the channel",
+        "expected": 0,
+        "member_roles": [],
+        "overrides": [
+          {
+            "allow": 0,
+            "deny": 1,
+            "id": 0,
+            "kind": "everyone"
+          }
+        ],
+        "user_id": 2
+      },
+      {
+        "description": "role allow beats @everyone deny",
+        "expected": 37870799,
+        "member_roles": [
+          10
+        ],
+        "overrides": [
+          {
+            "allow": 0,
+            "deny": 2,
+            "id": 0,
+            "kind": "everyone"
+          },
+          {
+            "allow": 2,
+            "deny": 0,
+            "id": 10,
+            "kind": "role"
+          }
+        ],
+        "user_id": 2
+      },
+      {
+        "description": "member deny beats role allow",
+        "expected": 37870797,
+        "member_roles": [
+          10
+        ],
+        "overrides": [
+          {
+            "allow": 2,
+            "deny": 0,
+            "id": 10,
+            "kind": "role"
+          },
+          {
+            "allow": 0,
+            "deny": 2,
+            "id": 2,
+            "kind": "member"
+          }
+        ],
+        "user_id": 2
+      },
+      {
+        "description": "overrides can't grant server-only bits",
+        "expected": 37870727,
+        "member_roles": [],
+        "overrides": [
+          {
+            "allow": 1048576,
+            "deny": 0,
+            "id": 2,
+            "kind": "member"
+          }
+        ],
+        "user_id": 2
+      }
+    ],
+    "everyone": 37870727,
+    "owner_id": 1,
+    "roles": [
+      {
+        "color": null,
+        "hoist": false,
+        "id": 10,
+        "mentionable": false,
+        "name": "role10",
+        "permissions": 72,
+        "position": 2
+      },
+      {
+        "color": null,
+        "hoist": false,
+        "id": 11,
+        "mentionable": false,
+        "name": "role11",
+        "permissions": 512,
+        "position": 1
+      }
+    ]
+  },
+  "public_identity": [
+    {
+      "dh_pk": "eUmdfQ4X9Wn0y3WQ25t0EtmJM3T9qBxDnKAC6hduHGs=",
+      "key_sig": "N0Vj1qEPEfQngWNgCYSa5ZzOUnjKV/7bh/tF+geRwd13y2s1AqxN45a2fKE5vRj3WNvSVhZ+OzpPJbkXo9RHCw==",
+      "sign_pk": "o/mffOObZzjs4cOXzx5tA22afyjrkD9dm4gvR0BOB7U=",
+      "valid": true
+    },
+    {
+      "dh_pk": "JbkuUqeIDl0plI/pHuARVSSvefIfHuCTC37YwSUJ8E4=",
+      "key_sig": "N0Vj1qEPEfQngWNgCYSa5ZzOUnjKV/7bh/tF+geRwd13y2s1AqxN45a2fKE5vRj3WNvSVhZ+OzpPJbkXo9RHCw==",
+      "sign_pk": "o/mffOObZzjs4cOXzx5tA22afyjrkD9dm4gvR0BOB7U=",
+      "valid": false
+    }
+  ],
+  "version": 1,
+  "warning": "TEST-ONLY secret keys, published on purpose. Never use them for anything real."
+}
