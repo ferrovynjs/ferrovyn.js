@@ -1,81 +1,25 @@
-# ferrovyn.js
+## About
 
-JavaScript library for Ferrovyn bots. The bot holds its own encryption keys, so the Ferrovyn server cannot read the messages it sends or receives.
-
-This is version **0.0.1**. It logs a Node bot in, keeps the gateway connection up, decrypts channel messages, and handles slash commands.
-
-## Install
+ferrovyn.,js is a powerful **Node.js** module that allows you to easily interact with the **Ferrovyn API**.
 
 The source lives at [github.com/ferrovynjs/ferrovyn.js](https://github.com/ferrovynjs/ferrovyn.js). npm publish waits for a later go-ahead, so install from a checkout for now:
 
-```bash
-git clone https://github.com/ferrovynjs/ferrovyn.js.git
-cd ferrovyn.js
-npm install
-```
-
-Node.js 18 or newer.
-
-## Create a bot
-
-1. In Ferrovyn, open **Settings → Developer** and create a bot.
-2. Copy the token. It looks like `123456789.secret`.
-3. Run the example. On first start it creates `bot-keys.json`. Keep that file: later logins need the same keys.
-4. After the bot has connected once, add it to a server you own in **Server settings → Bots** by username.
-
-Bots use the permissions the server already gives members. There are no intents to enable and no extra permission checklist.
-
-## Run the example
-
-PowerShell:
-
-```powershell
-$env:FERROVYN_BOT_TOKEN = "<token>"
-node examples/ping-bot.js
-```
-
-macOS or Linux:
+## Installation
+**Node.js 18 or newer is required.**
 
 ```bash
-FERROVYN_BOT_TOKEN=<token> node examples/ping-bot.js
+npm install ferrovyn.js
+yarn add ferrovyn.js
+pnpm add ferrovyn.js
+bun add ferrovyn.js
 ```
 
-Then try `/ping`, `/roll`, `/poll`, or say `hello bot` in a channel the bot can see.
+## Example usage
+Install ferrovyn.js:
 
-Optional environment variables:
-
-- `FERROVYN_TOKEN` — same as `FERROVYN_BOT_TOKEN`
-- `FERROVYN_BOT_KEYS` — key file path (default `bot-keys.json`)
-- `FERROVYN_URL` — gateway URL (default `wss://api.ferrovyn.com/ws`)
-
-## Write a bot
-
-```js
-import { Bot } from 'ferrovyn.js';
-
-const bot = await Bot.login();
-
-bot.command('ping', 'Check that the bot is alive', async (command) => {
-  await bot.client.respond(command, 'pong');
-});
-
-bot.on('message', async (event) => {
-  if (event.message.text === 'hello bot') {
-    await bot.client.reply(event.message, `Hi ${event.message.author.displayName}!`);
-  }
-});
-
-await bot.start();
+ ```bash
+npm install ferrovyn.js
+yarn add ferrovyn.js
+pnpm add ferrovyn.js
+bun add ferrovyn.js
 ```
-
-`Client.connect({ token, keysPath })` is the lower-level API. Ids in events are decimal strings. `client.toString()`, inspect output, and errors never include the token or `http_token`.
-
-TypeScript uses the same package through `index.d.ts`. See `examples/ping-bot.ts`.
-
-## Tests
-
-```bash
-npm test
-```
-
-Crypto tests use `docs/sdk/test-vectors/v1.json`. Gateway tests use a local mock. A live Ferrovyn server test runs only when `FERROVYN_URL` points at localhost and `FERROVYN_BOT_TOKEN` is set; otherwise it skips with that reason.
