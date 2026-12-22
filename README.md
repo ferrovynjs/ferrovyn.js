@@ -55,10 +55,6 @@ Optional environment variables:
 - `FERROVYN_BOT_KEYS` (default `bot-keys.json`)
 - `FERROVYN_URL` (default `wss://api.ferrovyn.com/ws`)
 
-## Releases
-
-GitHub Actions publishes to npm when a version tag is pushed. The tag must match `package.json`, for example `v0.0.2` for version `0.0.2`.
-
 ```bash
 npm version patch
 git push origin main --follow-tags
