@@ -77,6 +77,9 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     socket.on('message', (raw) => {
       const msg = JSON.parse(String(raw));
       frames.push(msg);
+      const ack = (extra = {}) => {
+        if (msg.rid) socket.send(JSON.stringify({ t: 'ack', rid: msg.rid, ...extra }));
+      };
       if (msg.t === 'bot_auth') {
         try {
           verifyPublicIdentity(msg.sign_pk, msg.dh_pk, msg.key_sig);
@@ -111,6 +114,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
       }
       if (msg.t === 'set_commands') {
         commands = msg.commands;
+        ack();
         return;
       }
       if (msg.t === 'send_message') {
@@ -125,6 +129,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
           reactions: [],
         };
         history.push(stored);
+        ack({ message_id: stored.id });
         const echo = () => {
           for (const peer of sockets) peer.send(JSON.stringify({ t: 'message', message: stored }));
         };
@@ -139,6 +144,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
           stored.edited = Date.now();
           for (const peer of sockets) peer.send(JSON.stringify({ t: 'message_updated', message: stored }));
         }
+        ack();
         return;
       }
       if (msg.t === 'delete_message') {
@@ -146,6 +152,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
         const stored = index === -1 ? null : history.splice(index, 1)[0];
         const channelId = stored?.channel_id ?? 42;
         for (const peer of sockets) peer.send(JSON.stringify({ t: 'message_deleted', channel_id: channelId, message_id: msg.message_id }));
+        ack();
         return;
       }
       if (msg.t === 'react') {
@@ -170,6 +177,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
             add: msg.add,
           }));
         }
+        ack();
         return;
       }
       if (msg.t === 'typing') return;
@@ -189,6 +197,29 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
           users: [],
           has_more: false,
         }));
+        return;
+      }
+      if (msg.t === 'resume') {
+        for (const stored of history.filter((item) => item.created > msg.since)) {
+          socket.send(JSON.stringify({ t: 'message', message: stored }));
+        }
+        socket.send(JSON.stringify({ t: 'resumed', truncated: false }));
+        ack();
+        return;
+      }
+      if (msg.t === 'join_voice') {
+        socket.send(JSON.stringify({
+          t: 'voice_joined',
+          channel_id: msg.channel_id,
+          peers: [],
+          livekit: { url: 'wss://livekit.test', token: 'lk-token', region: 'test' },
+        }));
+        ack();
+        return;
+      }
+      if (msg.t === 'leave_voice') {
+        socket.send(JSON.stringify({ t: 'voice_left', channel_id: 42 }));
+        ack();
       }
     });
     socket.on('close', () => sockets.delete(socket));

@@ -466,6 +466,25 @@ describe('Client', () => {
     }
   });
 
+  test('send carries a request id and voice join returns the media session', async () => {
+    const gw = await startMockGateway();
+    const client = new Client({ keysPath: keysPath(), url: gw.url, reconnect: false });
+    try {
+      await client.login(gw.token);
+      const channel = client.servers.get('9').channels[0];
+      await channel.send('with rid');
+      assert.equal(gw.frames.some((frame) => frame.t === 'send_message' && typeof frame.rid === 'string'), true);
+      const joined = await client.voice.join(42);
+      assert.equal(joined.channelId, '42');
+      assert.equal(joined.livekit.token, 'lk-token');
+      await client.voice.leave();
+      assert.equal(gw.frames.some((frame) => frame.t === 'leave_voice'), true);
+    } finally {
+      client.destroy();
+      await gw.close();
+    }
+  });
+
   test('fails clearly when the server enables MLS', async () => {
     const { WebSocketServer } = await import('ws');
     const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
