@@ -7,8 +7,11 @@ import { TokenBucket } from './ratelimit.js';
 import { reconnectDelay } from './backoff.js';
 import { Redactor } from './redact.js';
 import { FerrovynError, errorFromLogin, errorFromServer, isPermanent } from './errors.js';
-import { SEND_MESSAGES, missing, permissionNames } from './perms.js';
+import { ADD_REACTIONS, MANAGE_MESSAGES, SEND_MESSAGES, missing, permissionNames } from './perms.js';
 import { idNum, idStr, stringifyIds } from './ids.js';
+import { Channel, Message } from './message.js';
+import { CommandInteraction } from './interaction.js';
+import { activityPayload } from './activity.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -47,18 +50,40 @@ function publicAuthor(user) {
 }
 
 export class Client extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
+    if (Object.prototype.hasOwnProperty.call(options, 'intents')) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use intents' });
+    }
+    if (Object.prototype.hasOwnProperty.call(options, 'presence')) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use presence' });
+    }
+    this.options = { ...options };
     this.me = null;
+    this.user = null;
+    this.servers = new Map();
+    this._messages = [];
+    this._echoWaiters = [];
+    this._editWaiters = new Map();
     this._queue = [];
     this._waiters = [];
     this._closed = false;
+    this.commands = [];
+    this.application = {
+      commands: {
+        set: (commands) => this._setCommands(commands),
+      },
+    };
   }
 
-  static async connect(options) {
-    const client = new Client();
-    await client._start(options);
-    return client;
+  async login(token) {
+    const resolved = token ?? process.env.FERROVYN_BOT_TOKEN ?? process.env.FERROVYN_TOKEN;
+    await this._start({ ...this.options, token: resolved });
+    return this.user;
+  }
+
+  destroy() {
+    this.close();
   }
 
   async _start(options) {
@@ -68,7 +93,6 @@ export class Client extends EventEmitter {
     this.session = new Session({ url: this.config.url, pinsPath: this.config.pinsPath, identity: this.identity });
     this.limiter = new TokenBucket(5, 1);
     this.state = 'reconnecting';
-    this.commands = [];
     this.historyWaiters = [];
     this._wantClose = false;
     this._resumed = false;
@@ -78,8 +102,12 @@ export class Client extends EventEmitter {
 
   _emitEvent(event) {
     const payload = stringifyIds(event);
-    this.emit(payload.type, payload);
+    if (payload.type === 'ready') this.emit('ready', this);
     this.emit('event', payload);
+    this._queueEvent(payload);
+  }
+
+  _queueEvent(payload) {
     if (this._waiters.length) this._waiters.shift()(payload);
     else this._queue.push(payload);
   }
@@ -140,12 +168,16 @@ export class Client extends EventEmitter {
         });
       }
       this.session.applyAuthOk(reply);
+      this._syncServers();
       this.me = stringifyIds({
         id: reply.me.id,
         username: reply.me.username,
         displayName: reply.me.display_name,
         bot: true,
       });
+      this.user = this.me;
+      this.user.setStatus = (status) => this._setStatus(status);
+      this.user.setActivity = (name, options) => this._setActivity(name, options);
       this.state = 'connected';
       this.lastHeard = Date.now();
       const leftover = inbox.take();
@@ -249,21 +281,27 @@ export class Client extends EventEmitter {
       case 'pong':
         return;
       case 'error':
-        this._emitEvent({ type: 'serverError', error: this.redactor.error(errorFromServer(msg.message, msg.code ?? 0)).toJSON() });
+        this.emit('error', this.redactor.error(errorFromServer(msg.message, msg.code ?? 0)));
+        this._emitEvent({ type: 'error', error: this.redactor.error(errorFromServer(msg.message, msg.code ?? 0)).toJSON() });
         return;
       case 'suspended':
         this._stop(new FerrovynError({ kind: 'auth', message: 'This bot account was suspended' }));
         return;
       case 'server_added':
         this.session.ingestServer(msg.server);
-        this._emitEvent({ type: 'serverAdded', server: msg.server });
+        this._syncServers();
+        const server = this.servers.get(idStr(msg.server.id));
+        this.emit('serverCreate', server);
+        this._queueEvent(server);
         return;
       case 'server_sync':
         this.session.ingestServer(msg.server);
+        this._syncServers();
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'server_removed':
         this.session.dropServer(msg.server_id);
+        this._syncServers();
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'dm_added':
@@ -281,12 +319,14 @@ export class Client extends EventEmitter {
           const alert = this.session.learnUser(msg.member.user);
           if (alert) this._emitEvent({ type: 'securityAlert', ...alert });
         }
+        this.emit('serverMemberAdd', { serverId: idStr(msg.server_id), user: publicAuthor(msg.member.user) });
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       }
       case 'member_left': {
         const server = this.session.servers.get(idNum(msg.server_id));
         if (server) server.members = (server.members ?? []).filter((m) => idNum(m.user.id) !== idNum(msg.user_id));
+        this.emit('serverMemberRemove', { serverId: idStr(msg.server_id), userId: idStr(msg.user_id) });
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       }
@@ -314,6 +354,21 @@ export class Client extends EventEmitter {
       case 'message':
         this._onStored(msg.message, false);
         return;
+      case 'message_updated':
+        this._onUpdated(msg.message);
+        return;
+      case 'message_deleted':
+        this._onDeleted(msg);
+        return;
+      case 'reaction_update':
+        this._onReaction(msg);
+        return;
+      case 'typing': {
+        const channel = new Channel(this, msg.channel_id, this.session.channelServer.get(idNum(msg.channel_id)) ?? null);
+        const user = publicAuthor(this.session.users.get(idNum(msg.user_id))?.info ?? { id: msg.user_id, username: '', display_name: '' });
+        this.emit('typingStart', channel, user);
+        return;
+      }
       case 'history':
         this._onHistory(msg);
         return;
@@ -324,10 +379,28 @@ export class Client extends EventEmitter {
     }
   }
 
-  _publicMessage(stored, body) {
+  _syncServers() {
+    this.servers = new Map();
+    for (const server of this.session.servers.values()) {
+      const id = idStr(server.id);
+      this.servers.set(id, {
+        id,
+        name: server.name,
+        channels: (server.channels ?? []).map((channel) => new Channel(this, channel.id, id)),
+      });
+    }
+  }
+
+  _remember(message) {
+    this._messages = this._messages.filter((item) => item.id !== message.id);
+    this._messages.push(message);
+    if (this._messages.length > 1000) this._messages.splice(0, this._messages.length - 1000);
+  }
+
+  _publicMessage(stored, body, skipped = []) {
     const user = this.session.users.get(idNum(stored.sender_id))?.info;
     const sid = this.session.channelServer.get(idNum(stored.channel_id));
-    return {
+    return new Message(this, {
       id: idStr(stored.id),
       channelId: idStr(stored.channel_id),
       serverId: sid == null ? null : idStr(sid),
@@ -341,51 +414,54 @@ export class Client extends EventEmitter {
         size: f.size,
       })),
       replyTo: body.reply ? stringifyIds(body.reply) : null,
-      created: stored.created,
-      edited: stored.edited ?? null,
-    };
+      createdTimestamp: stored.created,
+      editedTimestamp: stored.edited ?? null,
+      skipped,
+      reactions: stored.reactions ?? [],
+    });
   }
 
   _onStored(stored, fromHistory) {
     const me = idNum(this.session.me.id);
-    if (idNum(stored.sender_id) === me && !this.config.receiveOwnMessages && !fromHistory) return null;
+    const own = idNum(stored.sender_id) === me;
     let body;
     try {
       body = this.session.openMessage(stored);
     } catch (err) {
       if (String(err.message).includes('MLS')) {
-        this._emitEvent({ type: 'serverError', error: { kind: 'crypto', code: 0, message: err.message } });
+        this.emit('error', new FerrovynError({ kind: 'crypto', message: err.message }));
+        this._emitEvent({ type: 'error', error: { kind: 'crypto', code: 0, message: err.message } });
       }
       return null;
     }
     const message = this._publicMessage(stored, body);
+    this._remember(message);
+    if (own && !fromHistory && this._echoWaiters.length) {
+      const waiter = this._echoWaiters.shift();
+      message.skipped = waiter.skipped;
+      waiter.resolve(message);
+    }
+    if (own && !this.config.receiveOwnMessages && !fromHistory) return message;
     if (body.command && idNum(body.command.bot) === me && !message.author.bot) {
-      const command = {
-        name: body.command.name,
-        args: stringifyIds(body.command.args ?? {}),
-        channelId: message.channelId,
-        serverId: message.serverId,
-        messageId: message.id,
-        user: message.author,
-      };
-      command.argStr = (name) => (typeof command.args[name] === 'string' ? command.args[name] : undefined);
-      command.argInt = (name) => {
-        const v = command.args[name];
-        if (typeof v === 'number') return v;
-        if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
-        return undefined;
-      };
-      command.argBool = (name) => {
-        const v = command.args[name];
-        if (typeof v === 'boolean') return v;
-        if (typeof v === 'string') return ['true', 'yes', '1'].includes(v);
-        return undefined;
-      };
-      if (!fromHistory) this._emitEvent({ type: 'command', command });
+      if (!fromHistory) {
+        const interaction = new CommandInteraction(this, {
+          commandName: body.command.name,
+          args: stringifyIds(body.command.args ?? {}),
+          user: message.author,
+          channel: message.channel,
+          server: message.server,
+          messageId: message.id,
+        });
+        this.emit('interactionCreate', interaction);
+        this._queueEvent(interaction);
+      }
       return message;
     }
     if (body.command) return message;
-    if (!fromHistory) this._emitEvent({ type: 'message', message });
+    if (!fromHistory) {
+      this.emit('messageCreate', message);
+      this._queueEvent(message);
+    }
     return message;
   }
 
@@ -485,7 +561,7 @@ export class Client extends EventEmitter {
     }
   }
 
-  async send(channelId, outgoing) {
+  async _send(channelId, outgoing) {
     this._requireConnected();
     const msg = normalizeOutgoing(outgoing);
     const perms = this.session.permissions(channelId, this.session.me.id);
@@ -510,23 +586,187 @@ export class Client extends EventEmitter {
     const { envelope, skipped } = this.session.sealForChannel(channelId, Buffer.from(JSON.stringify(body)));
     if (msg.mentionUsers.length) envelope.mentions = { users: msg.mentionUsers };
     this._sendFrame({ t: 'send_message', channel_id: idNum(channelId), envelope });
-    return { skipped };
+    return { skipped, text: msg.text };
   }
 
-  async reply(message, outgoing) {
-    const msg = normalizeOutgoing(outgoing);
-    msg.replyTo = { id: message.id, author: message.author?.id ?? message.author };
-    return this.send(message.channelId, msg);
+  async _sendAndWait(channelId, outgoing) {
+    let entry;
+    let timer;
+    const echoed = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        this._echoWaiters = this._echoWaiters.filter((waiter) => waiter !== entry);
+        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not echo the message' }));
+      }, 15000);
+      entry = {
+        skipped: [],
+        resolve: (message) => {
+          clearTimeout(timer);
+          resolve(message);
+        },
+      };
+      this._echoWaiters.push(entry);
+    });
+    echoed.catch(() => {});
+    try {
+      const sent = await this._send(channelId, outgoing);
+      entry.skipped = sent.skipped;
+      return await echoed;
+    } catch (err) {
+      clearTimeout(timer);
+      this._echoWaiters = this._echoWaiters.filter((waiter) => waiter !== entry);
+      throw err;
+    }
   }
 
-  async respond(command, outgoing) {
-    const msg = normalizeOutgoing(outgoing);
-    msg.replyTo = { id: command.messageId, author: command.user.id };
-    return this.send(command.channelId, msg);
+  _requirePerm(channelId, bit) {
+    const perms = this.session.permissions(channelId, this.session.me.id);
+    const lacking = missing(perms, bit);
+    if (lacking) {
+      throw new FerrovynError({ kind: 'forbidden', code: 30001, message: `Missing permission: ${permissionNames(lacking).join(', ')}` });
+    }
   }
 
-  async setCommands(commands) {
+  async _edit(message, outgoing) {
     this._requireConnected();
+    if (message.author.id !== this.user.id) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'A bot can edit only its own message' });
+    }
+    const msg = normalizeOutgoing(outgoing);
+    this._requirePerm(message.channelId, SEND_MESSAGES);
+    if (!msg.text.trim() && msg.embeds.length === 0) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Message is empty' });
+    }
+    if ([...msg.text].length > this.session.textMax) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: `Messages are limited to ${this.session.textMax} characters.` });
+    }
+    if (msg.embeds.length > 10) throw new FerrovynError({ kind: 'invalid_argument', message: 'Up to 10 embeds per message' });
+    await this._pace();
+    const body = { text: msg.text, ts: Date.now(), embeds: msg.embeds };
+    const { envelope } = this.session.sealForChannel(message.channelId, Buffer.from(JSON.stringify(body)));
+    let timer;
+    let entry;
+    const updated = new Promise((resolve, reject) => {
+      timer = setTimeout(() => {
+        const waiting = this._editWaiters.get(message.id) ?? [];
+        this._editWaiters.set(message.id, waiting.filter((waiter) => waiter !== entry));
+        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not echo the edit' }));
+      }, 15000);
+      entry = {
+        resolve: (next) => {
+          clearTimeout(timer);
+          resolve(next);
+        },
+      };
+      const waiting = this._editWaiters.get(message.id) ?? [];
+      waiting.push(entry);
+      this._editWaiters.set(message.id, waiting);
+    });
+    updated.catch(() => {});
+    try {
+      this._sendFrame({ t: 'edit_message', message_id: idNum(message.id), envelope });
+    } catch (err) {
+      clearTimeout(timer);
+      const waiting = this._editWaiters.get(message.id) ?? [];
+      this._editWaiters.set(message.id, waiting.filter((waiter) => waiter !== entry));
+      throw err;
+    }
+    return updated;
+  }
+
+  async _delete(message) {
+    this._requireConnected();
+    if (message.author?.id !== this.user.id) this._requirePerm(message.channelId, MANAGE_MESSAGES);
+    await this._pace();
+    this._sendFrame({ t: 'delete_message', message_id: idNum(message.id) });
+  }
+
+  async _react(messageId, emoji, add) {
+    this._requireConnected();
+    const cached = this._messages.find((item) => item.id === idStr(messageId));
+    if (cached) this._requirePerm(cached.channelId, ADD_REACTIONS);
+    await this._pace();
+    this._sendFrame({ t: 'react', message_id: idNum(messageId), emoji, add });
+  }
+
+  async _setStatus(status) {
+    this._requireConnected();
+    if (!['online', 'idle', 'dnd', 'invisible'].includes(status)) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Status must be online, idle, dnd, or invisible' });
+    }
+    this._sendFrame({ t: 'set_status', status });
+  }
+
+  async _setActivity(name, options) {
+    this._requireConnected();
+    this._sendFrame({ t: 'set_activity', activity: activityPayload(name, options) });
+  }
+
+  _typing(channelId) {
+    this._requireConnected();
+    this._requirePerm(channelId, SEND_MESSAGES);
+    this._sendFrame({ t: 'typing', channel_id: idNum(channelId) });
+  }
+
+  _onUpdated(stored) {
+    let body;
+    try {
+      body = this.session.openMessage(stored);
+    } catch {
+      return;
+    }
+    const next = this._publicMessage(stored, body);
+    const previous = this._messages.find((item) => item.id === next.id) ?? null;
+    this._remember(next);
+    this.emit('messageUpdate', previous, next);
+    this._queueEvent({ previous, next });
+    const waiting = this._editWaiters.get(next.id);
+    if (waiting?.length) {
+      const waiter = waiting.shift();
+      if (!waiting.length) this._editWaiters.delete(next.id);
+      waiter.resolve(next);
+    }
+  }
+
+  _onDeleted(msg) {
+    const id = idStr(msg.message_id);
+    const cached = this._messages.find((item) => item.id === id);
+    this._messages = this._messages.filter((item) => item.id !== id);
+    const message = cached ?? new Message(this, {
+      id,
+      channelId: idStr(msg.channel_id),
+      serverId: null,
+      author: publicAuthor(null),
+      text: '',
+    });
+    if (!cached) message.text = '';
+    this.emit('messageDelete', message);
+  }
+
+  _onReaction(msg) {
+    const id = idStr(msg.message_id);
+    const cached = this._messages.find((item) => item.id === id);
+    if (cached) {
+      const userId = idStr(msg.user_id);
+      let reaction = cached.reactions.find((item) => item.emoji === msg.emoji);
+      if (msg.add) {
+        if (!reaction) {
+          reaction = { emoji: msg.emoji, userIds: [], users: { remove: () => this._react(id, msg.emoji, false) } };
+          cached.reactions.push(reaction);
+        }
+        if (!reaction.userIds.includes(userId)) reaction.userIds.push(userId);
+      } else if (reaction) {
+        reaction.userIds = reaction.userIds.filter((item) => item !== userId);
+        if (reaction.userIds.length === 0) {
+          cached.reactions = cached.reactions.filter((item) => item.emoji !== msg.emoji);
+        }
+      }
+    }
+    const reaction = { emoji: msg.emoji, messageId: id, users: { remove: () => this._react(id, msg.emoji, false) } };
+    const user = publicAuthor(this.session.users.get(idNum(msg.user_id))?.info ?? { id: msg.user_id, username: '', display_name: '' });
+    this.emit(msg.add ? 'messageReactionAdd' : 'messageReactionRemove', reaction, user);
+  }
+
+  async _setCommands(commands) {
     if (!Array.isArray(commands) || commands.length > 50) {
       throw new FerrovynError({ kind: 'invalid_argument', message: 'A bot can register up to 50 commands' });
     }
@@ -555,7 +795,7 @@ export class Client extends EventEmitter {
       return { name: c.name, description: String(c.description ?? '').slice(0, 100), options };
     });
     this.commands = cleaned;
-    this._sendFrame({ t: 'set_commands', commands: cleaned });
+    if (this.state === 'connected') this._sendFrame({ t: 'set_commands', commands: cleaned });
   }
 
   trustUserKey(userId) {

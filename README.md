@@ -25,27 +25,31 @@ Bots use the permissions the server already gives members. There are no intents 
 ## Example usage
 
 ```js
-import { Bot } from 'ferrovyn.js';
+import { ActivityType, Client } from 'ferrovyn.js';
 
-const bot = await Bot.login({
-  token: process.env.FERROVYN_BOT_TOKEN,
-  keysPath: 'bot-keys.json',
+const client = new Client({ keysPath: 'bot-keys.json' });
+
+client.once('ready', async () => {
+  await client.application.commands.set([
+    { name: 'ping', description: 'Check that the bot is alive' },
+  ]);
+  await client.user.setActivity('Ferrovyn', { type: ActivityType.Playing });
 });
 
-bot.command('ping', 'Check that the bot is alive', async (command) => {
-  await bot.client.respond(command, 'pong');
-});
-
-bot.on('message', async (event) => {
-  if (event.message.text === 'hello bot') {
-    await bot.client.reply(event.message, `Hi ${event.message.author.displayName}!`);
+client.on('messageCreate', async (message) => {
+  if (message.text === 'hello bot') {
+    await message.reply(`Hi ${message.author.displayName}!`);
   }
 });
 
-await bot.start();
+client.on('interactionCreate', async (interaction) => {
+  if (interaction.commandName === 'ping') await interaction.reply('pong');
+});
+
+await client.login(process.env.FERROVYN_BOT_TOKEN);
 ```
 
-`Client.connect({ token, keysPath })` is the lower-level API. Ids in events are decimal strings.
+Login still needs the key file and the token. `login()` can read the token from `FERROVYN_BOT_TOKEN` or `FERROVYN_TOKEN`. Ids in events are decimal strings. Communities are servers, and message text is `message.text`.
 
 The repository includes `examples/ping-bot.js` with `/ping`, `/roll`, `/poll`, and a `hello bot` reply.
 
@@ -54,11 +58,6 @@ Optional environment variables:
 - `FERROVYN_BOT_TOKEN` or `FERROVYN_TOKEN`
 - `FERROVYN_BOT_KEYS` (default `bot-keys.json`)
 - `FERROVYN_URL` (default `wss://api.ferrovyn.com/ws`)
-
-```bash
-npm version patch
-git push origin main --follow-tags
-```
 
 ## Links
 
