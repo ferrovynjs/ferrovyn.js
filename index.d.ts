@@ -38,6 +38,7 @@ export interface OutgoingMessage {
   embeds?: Embed[];
   mentionUsers?: Id[];
   replyTo?: { id: Id; author: Id };
+  files?: { name: string; data: Uint8Array | Buffer; mime?: string }[];
 }
 
 export interface Channel {
@@ -69,7 +70,7 @@ export interface Message {
   author: Author;
   text: string;
   embeds: Embed[];
-  attachments: { index: number; name: string; mime: string; size: number }[];
+  attachments: { index: number; name: string; mime: string; size: number; download(): Promise<Uint8Array> }[];
   replyTo: { id: Id; author: Id } | null;
   createdTimestamp: number;
   editedTimestamp: number | null;
@@ -142,7 +143,25 @@ export class Client {
   once(event: string, handler: (...args: any[]) => void): this;
   trustUserKey(userId: Id): void;
   sendRaw(protocolJson: string | Record<string, unknown>): Promise<void>;
+  voice: {
+    join(channelId: Id): Promise<{ channelId: Id; peers: Id[]; livekit: { url: string; token: string; region: string } | null; sfu: boolean }>;
+    leave(): Promise<void>;
+  };
 }
+
+export function createPkce(verifier?: string): { verifier: string; challenge: string; method: 'S256' };
+export function randomState(): string;
+export function authorizeUrl(site: string, request: { clientId: string; redirectUri?: string; scopes?: string[]; state?: string; codeChallenge?: string; permissions?: number }): string;
+export function oauthClient(options: { site?: string; clientId: string; clientSecret?: string }): {
+  exchangeCode(code: string, options?: { redirectUri?: string; verifier?: string }): Promise<Record<string, unknown>>;
+  refresh(refreshToken: string, options?: { scope?: string }): Promise<Record<string, unknown>>;
+  revoke(token: string): Promise<Record<string, unknown>>;
+  me(accessToken: string): Promise<Record<string, unknown>>;
+  servers(accessToken: string): Promise<Record<string, unknown>>;
+};
+export function verifySignature(publicKeyHex: string, timestamp: string, signatureHex: string, body: Uint8Array | string, now?: number): true;
+export function verifyEvent(publicKeyHex: string, headers: Record<string, string>, body: Uint8Array | string, now?: number): Record<string, unknown>;
+export function postWebhook(url: string, message: { content?: string; text?: string; username?: string }): Promise<{ id: string; channel_id: string }>;
 
 export class Identity {
   static generate(): Identity;
