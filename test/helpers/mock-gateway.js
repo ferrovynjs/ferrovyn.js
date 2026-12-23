@@ -26,6 +26,10 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
   const history = [];
   let nextMessageId = 100;
   let lastBotEnvelope = null;
+  let lastActivity = undefined;
+  let lastStatus = null;
+  let echoDelayMs = 0;
+  const frames = [];
 
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise((resolve) => wss.on('listening', resolve));
@@ -72,6 +76,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     socket.send(JSON.stringify({ t: 'challenge', nonce, server_name: 'mock', protocol: 3, signup: {} }));
     socket.on('message', (raw) => {
       const msg = JSON.parse(String(raw));
+      frames.push(msg);
       if (msg.t === 'bot_auth') {
         try {
           verifyPublicIdentity(msg.sign_pk, msg.dh_pk, msg.key_sig);
@@ -120,7 +125,60 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
           reactions: [],
         };
         history.push(stored);
-        for (const peer of sockets) peer.send(JSON.stringify({ t: 'message', message: stored }));
+        const echo = () => {
+          for (const peer of sockets) peer.send(JSON.stringify({ t: 'message', message: stored }));
+        };
+        if (echoDelayMs) setTimeout(echo, echoDelayMs);
+        else echo();
+        return;
+      }
+      if (msg.t === 'edit_message') {
+        const stored = history.find((item) => item.id === msg.message_id);
+        if (stored) {
+          stored.envelope = msg.envelope;
+          stored.edited = Date.now();
+          for (const peer of sockets) peer.send(JSON.stringify({ t: 'message_updated', message: stored }));
+        }
+        return;
+      }
+      if (msg.t === 'delete_message') {
+        const index = history.findIndex((item) => item.id === msg.message_id);
+        const stored = index === -1 ? null : history.splice(index, 1)[0];
+        const channelId = stored?.channel_id ?? 42;
+        for (const peer of sockets) peer.send(JSON.stringify({ t: 'message_deleted', channel_id: channelId, message_id: msg.message_id }));
+        return;
+      }
+      if (msg.t === 'react') {
+        const stored = history.find((item) => item.id === msg.message_id);
+        if (stored) {
+          stored.reactions = stored.reactions ?? [];
+          let reaction = stored.reactions.find((item) => item.emoji === msg.emoji);
+          if (!reaction) {
+            reaction = { emoji: msg.emoji, users: [] };
+            stored.reactions.push(reaction);
+          }
+          if (msg.add && !reaction.users.includes(botId)) reaction.users.push(botId);
+          if (!msg.add) reaction.users = reaction.users.filter((id) => id !== botId);
+        }
+        for (const peer of sockets) {
+          peer.send(JSON.stringify({
+            t: 'reaction_update',
+            channel_id: stored?.channel_id ?? 42,
+            message_id: msg.message_id,
+            emoji: msg.emoji,
+            user_id: botId,
+            add: msg.add,
+          }));
+        }
+        return;
+      }
+      if (msg.t === 'typing') return;
+      if (msg.t === 'set_status') {
+        lastStatus = msg.status;
+        return;
+      }
+      if (msg.t === 'set_activity') {
+        lastActivity = msg.activity ?? null;
         return;
       }
       if (msg.t === 'fetch_history') {
@@ -143,6 +201,22 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     botId,
     channelId: 42,
     get commands() { return commands; },
+    get frames() { return frames; },
+    lastActivity() { return lastActivity; },
+    lastStatus() { return lastStatus; },
+    delayEcho(ms) { echoDelayMs = ms; },
+    emitServerSync(server) {
+      for (const peer of sockets) peer.send(JSON.stringify({ t: 'server_sync', server }));
+    },
+    emitError(message) {
+      for (const peer of sockets) peer.send(JSON.stringify({ t: 'error', message, code: 30004 }));
+    },
+    emitTyping() {
+      for (const peer of sockets) peer.send(JSON.stringify({ t: 'typing', channel_id: 42, user_id: 1001 }));
+    },
+    emitDelete(channelId, messageId) {
+      for (const peer of sockets) peer.send(JSON.stringify({ t: 'message_deleted', channel_id: Number(channelId), message_id: Number(messageId) }));
+    },
     async sendFromPerson(envelope) {
       const stored = {
         id: nextMessageId++,

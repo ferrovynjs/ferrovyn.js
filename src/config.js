@@ -35,8 +35,14 @@ export function normalizeUrl(input) {
 }
 
 export function parseConfig(input = {}) {
+  if (Object.prototype.hasOwnProperty.call(input, 'intents')) {
+    throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use intents' });
+  }
+  if (Object.prototype.hasOwnProperty.call(input, 'presence')) {
+    throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use presence' });
+  }
   const token = String(input.token ?? '').trim();
-  const keysPath = input.keysPath ?? input.keys_path;
+  const keysPath = input.keysPath ?? input.keys_path ?? process.env.FERROVYN_BOT_KEYS ?? 'bot-keys.json';
   const parts = token.split('.');
   if (parts.length < 2 || !/^\d+$/.test(parts[0]) || !parts.slice(1).join('.')) {
     throw new FerrovynError({

@@ -1,59 +1,65 @@
-import { Bot } from '../index.js';
+import { ActivityType, Client } from '../index.js';
 
-const token = process.env.FERROVYN_BOT_TOKEN ?? process.env.FERROVYN_TOKEN;
-if (!token) {
-  console.error('Set FERROVYN_BOT_TOKEN to your bot token (Ferrovyn → Settings → Developer).');
-  process.exit(2);
-}
-
-const bot = await Bot.login({
-  token,
+const client = new Client({
   keysPath: process.env.FERROVYN_BOT_KEYS ?? 'bot-keys.json',
   url: process.env.FERROVYN_URL,
 });
 
-console.log(`Logged in as ${bot.me.username} (${bot.me.id})`);
-
-bot.command('ping', 'Check that the bot is alive', async (command) => {
-  await bot.client.respond(command, {
-    embeds: [{
-      title: 'Pong!',
-      description: 'End-to-end encrypted, both ways.',
-      color: '#3f86f2',
-    }],
-  });
+client.once('ready', async () => {
+  console.log(`Logged in as ${client.user.username} (${client.user.id})`);
+  await client.application.commands.set([
+    { name: 'ping', description: 'Check that the bot is alive' },
+    {
+      name: 'roll',
+      description: 'Roll a die',
+      options: [{ name: 'sides', description: 'How many sides (default 6)', kind: 'integer', required: false }],
+    },
+    {
+      name: 'poll',
+      description: 'Start a quick poll',
+      options: [{ name: 'question', description: 'What to ask', kind: 'string', required: true }],
+    },
+  ]);
+  await client.user.setActivity('Ferrovyn', { type: ActivityType.Playing });
 });
 
-bot.command('roll', 'Roll a die', async (command) => {
-  const sides = Math.min(1000, Math.max(2, command.argInt('sides') ?? 6));
-  const n = 1 + Math.floor(Math.random() * sides);
-  await bot.client.respond(command, `${command.user.displayName} rolled **${n}** (d${sides})`);
-}, [{ name: 'sides', description: 'How many sides (default 6)', kind: 'integer', required: false }]);
-
-bot.command('poll', 'Start a quick poll', async (command) => {
-  const question = command.argStr('question') ?? '?';
-  await bot.client.respond(command, {
-    embeds: [{
-      title: question,
-      description: 'React with a thumbs up or thumbs down to vote.',
-      footer: `Asked by ${command.user.displayName}`,
-    }],
-  });
-}, [{ name: 'question', description: 'What to ask', kind: 'string', required: true }]);
-
-bot.on('message', async (event) => {
-  if (event.message.text.trim().toLowerCase() === 'hello bot') {
-    await bot.client.reply(event.message, `Hi ${event.message.author.displayName}!`);
+client.on('interactionCreate', async (interaction) => {
+  if (interaction.commandName === 'ping') {
+    await interaction.reply({
+      embeds: [{
+        title: 'Pong!',
+        description: 'End-to-end encrypted, both ways.',
+        color: '#3f86f2',
+      }],
+    });
+    return;
+  }
+  if (interaction.commandName === 'roll') {
+    const sides = Math.min(1000, Math.max(2, interaction.options.getInteger('sides') ?? 6));
+    const n = 1 + Math.floor(Math.random() * sides);
+    await interaction.reply(`${interaction.user.displayName} rolled **${n}** (d${sides})`);
+    return;
+  }
+  if (interaction.commandName === 'poll') {
+    const question = interaction.options.getString('question') ?? '?';
+    await interaction.reply({
+      embeds: [{
+        title: question,
+        description: 'React with a thumbs up or thumbs down to vote.',
+        footer: `Asked by ${interaction.user.displayName}`,
+      }],
+    });
   }
 });
 
-bot.on('serverAdded', (event) => {
-  console.log(`Added to server ${event.server.name}`);
+client.on('messageCreate', async (message) => {
+  if (message.text.trim().toLowerCase() === 'hello bot') {
+    await message.reply(`Hi ${message.author.displayName}!`);
+  }
 });
 
-bot.on('stopped', (event) => {
-  console.error(`Stopped: ${event.error.message}`);
-  process.exit(1);
+client.on('serverCreate', (server) => {
+  console.log(`Added to server ${server.name}`);
 });
 
-await bot.start();
+await client.login(process.env.FERROVYN_BOT_TOKEN ?? process.env.FERROVYN_TOKEN);

@@ -1,5 +1,7 @@
 export const VIEW_CHANNEL = 1 << 0;
 export const SEND_MESSAGES = 1 << 1;
+export const MANAGE_MESSAGES = 1 << 3;
+export const ADD_REACTIONS = 1 << 10;
 export const ADMINISTRATOR = 1 << 9;
 export const ALL = (1 << 27) - 1;
 export const CHANNEL =

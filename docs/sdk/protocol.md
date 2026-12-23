@@ -73,11 +73,13 @@ People log in differently: password → key backup → `auth`. That flow is in
 - profile, tag and badge changes
 - billing and boosts
 - managing bots and applications
-- Rich Presence activity
+- activity privacy
 - reports and staff actions
 
 Everything else follows normal permissions. Only bots may send
-`set_commands`.
+`set_commands`. A bot may send `set_activity` with Playing, Streaming,
+Listening, Watching, Custom, or Competing. Rich Presence does not need to
+be turned on for that. `set_activity_privacy` stays refused.
 
 A bot joins a server only when a member with **Manage Server** adds it
 (`add_bot`). The bot must have connected once first, so its keys exist. A
