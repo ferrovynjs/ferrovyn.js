@@ -19,7 +19,7 @@ function sleep(ms) {
 }
 
 function wsUrl(url) {
-  return `${url}${url.includes('?') ? '&' : '?'}categories=1`;
+  return `${url}${url.includes('?') ? '&' : '?'}categories=1&activity_kinds=1`;
 }
 
 function commandNameOk(name) {

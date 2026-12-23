@@ -9,7 +9,9 @@ listed in [tracker.md](tracker.md), not here.
 
 - One WebSocket per session: `wss://<host>/ws`. The hosted gateway is
   `wss://api.ferrovyn.com/ws`. Clients append `?categories=1` to say they
-  understand channel categories.
+  understand channel categories, and `activity_kinds=1` to say they can read
+  Streaming and Custom activities. Apps that omit `activity_kinds=1` are not
+  sent those kinds, including in the activity list on sign-in.
 - Every frame is a JSON **text** frame. Both directions are internally tagged
   with `"t"` in `snake_case`, e.g. `{"t":"ping"}`.
 - A frame can be up to 16 MiB (`MAX_WS_MESSAGE`). A message envelope can be up
