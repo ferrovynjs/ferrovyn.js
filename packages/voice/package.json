@@ -1,0 +1,43 @@
+{
+  "name": "@ferrovynjs/voice",
+  "version": "0.1.0",
+  "description": "Play music and other audio in Ferrovyn voice channels.",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ferrovynjs/ferrovyn.js.git",
+    "directory": "packages/voice"
+  },
+  "homepage": "https://ferrovyn.js.org",
+  "bugs": {
+    "url": "https://github.com/ferrovynjs/ferrovyn.js/issues"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src"
+  ],
+  "dependencies": {
+    "@livekit/rtc-ffi-bindings": "0.18.0",
+    "@livekit/rtc-node": "1.2.4"
+  },
+  "peerDependencies": {
+    "ferrovyn.js": ">=0.1.0"
+  }
+}
