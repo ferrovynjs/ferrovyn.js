@@ -18,18 +18,18 @@ const skip = !url || !token
 
 describe('local Ferrovyn server', () => {
   test('logs in and emits ready', { skip }, async () => {
-    const client = await Client.connect({
-      token,
+    const client = new Client({
       keysPath: join(mkdtempSync(join(tmpdir(), 'ferrovyn-live-')), 'bot-keys.json'),
       url,
       reconnect: false,
     });
     try {
-      assert.equal(client.me.bot, true);
-      assert.equal(typeof client.me.id, 'string');
+      await client.login(token);
+      assert.equal(client.user.bot, true);
+      assert.equal(typeof client.user.id, 'string');
       assert.equal(String(client).includes(token), false);
     } finally {
-      client.close();
+      client.destroy();
     }
   });
 });

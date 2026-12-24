@@ -50,14 +50,14 @@ export function kindFromCode(code) {
   return 'server';
 }
 
-export function errorFromServer(message, code = 0) {
+export function errorFromServer(message, code = 0, retryAfterMs) {
   const resolved = code === 0 ? classify(message) : code;
   const kind = kindFromCode(resolved);
   return new FerrovynError({
     kind,
     code: resolved,
     message,
-    retryAfterMs: kind === 'rate_limited' ? 1000 : undefined,
+    retryAfterMs: retryAfterMs ?? (kind === 'rate_limited' ? 1000 : undefined),
   });
 }
 

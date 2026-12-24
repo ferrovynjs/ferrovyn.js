@@ -1,21 +1,29 @@
 import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
-import { parseConfig } from './config.js';
+import { httpBase, parseConfig } from './config.js';
 import { loadOrCreateIdentity } from './keys.js';
 import { Session, scrub } from './session.js';
 import { TokenBucket } from './ratelimit.js';
 import { reconnectDelay } from './backoff.js';
 import { Redactor } from './redact.js';
 import { FerrovynError, errorFromLogin, errorFromServer, isPermanent } from './errors.js';
-import { SEND_MESSAGES, missing, permissionNames } from './perms.js';
+import { ADD_REACTIONS, ATTACH_FILES, CONNECT, MANAGE_MESSAGES, SEND_MESSAGES, missing, permissionNames } from './perms.js';
+import { downloadBytes, guessMime, uploadBytes } from './files.js';
 import { idNum, idStr, stringifyIds } from './ids.js';
+import { Channel, Message } from './message.js';
+import { CommandInteraction } from './interaction.js';
+import { activityPayload } from './activity.js';
+
+const REPLY_TIMEOUT_MS = 15000;
+const UNREAD_EVENTS_MAX = 1000;
+const SEEN_COMMANDS_MAX = 1000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function wsUrl(url) {
-  return `${url}${url.includes('?') ? '&' : '?'}categories=1`;
+  return `${url}${url.includes('?') ? '&' : '?'}categories=1&activity_kinds=1`;
 }
 
 function commandNameOk(name) {
@@ -23,14 +31,35 @@ function commandNameOk(name) {
 }
 
 function normalizeOutgoing(input) {
-  if (typeof input === 'string') return { text: input, embeds: [], mentionUsers: [], replyTo: null };
-  if (!input || typeof input !== 'object') return { text: String(input ?? ''), embeds: [], mentionUsers: [], replyTo: null };
+  if (typeof input === 'string') return { text: input, embeds: [], mentionUsers: [], replyTo: null, files: [] };
+  if (!input || typeof input !== 'object') return { text: String(input ?? ''), embeds: [], mentionUsers: [], replyTo: null, files: [] };
   const embeds = input.embeds ?? (input.embed ? [input.embed] : []);
   return {
     text: input.text ?? '',
     embeds,
     mentionUsers: (input.mentionUsers ?? input.mention_users ?? []).map(idNum),
     replyTo: input.replyTo ?? input.reply_to ?? null,
+    files: input.files ?? input.attachments ?? [],
+  };
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isId = (value) => /^\d+$/.test(String(value));
+
+// The server can't read a message body, so it can't check one. Anyone in the
+// channel can send any JSON here: keep only the shapes the library uses.
+function cleanBody(body) {
+  if (!isObject(body)) throw new Error('Message body is not an object');
+  const { command, reply } = body;
+  const flat = (args) => Object.fromEntries(Object.entries(args).filter(([, value]) => typeof value !== 'object'));
+  return {
+    text: typeof body.text === 'string' ? body.text : '',
+    embeds: Array.isArray(body.embeds) ? body.embeds.filter(isObject) : [],
+    files: Array.isArray(body.files) ? body.files.filter(isObject) : [],
+    reply: isObject(reply) && isId(reply.id) && isId(reply.author) ? { id: idStr(reply.id), author: idStr(reply.author) } : null,
+    command: isObject(command) && isId(command.bot) && typeof command.name === 'string'
+      ? { bot: command.bot, name: command.name, args: isObject(command.args) ? flat(command.args) : {} }
+      : null,
   };
 }
 
@@ -47,18 +76,47 @@ function publicAuthor(user) {
 }
 
 export class Client extends EventEmitter {
-  constructor() {
+  constructor(options = {}) {
     super();
+    if (Object.prototype.hasOwnProperty.call(options, 'intents')) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use intents' });
+    }
+    if (Object.prototype.hasOwnProperty.call(options, 'presence')) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Ferrovyn bots do not use presence' });
+    }
+    this.options = { ...options };
     this.me = null;
+    this.user = null;
+    this.servers = new Map();
+    this._messages = [];
+    this._pending = new Map();
+    this._ridSeq = 0;
+    this._lastCreated = 0;
+    this.voice = {
+      join: (channelId) => this._joinVoice(channelId),
+      leave: () => this._leaveVoice(),
+    };
     this._queue = [];
+    this._pulling = false;
+    this._seenCommands = new Set();
     this._waiters = [];
     this._closed = false;
+    this.commands = [];
+    this.application = {
+      commands: {
+        set: (commands) => this._setCommands(commands),
+      },
+    };
   }
 
-  static async connect(options) {
-    const client = new Client();
-    await client._start(options);
-    return client;
+  async login(token) {
+    const resolved = token ?? process.env.FERROVYN_BOT_TOKEN ?? process.env.FERROVYN_TOKEN;
+    await this._start({ ...this.options, token: resolved });
+    return this.user;
+  }
+
+  destroy() {
+    this.close();
   }
 
   async _start(options) {
@@ -68,7 +126,6 @@ export class Client extends EventEmitter {
     this.session = new Session({ url: this.config.url, pinsPath: this.config.pinsPath, identity: this.identity });
     this.limiter = new TokenBucket(5, 1);
     this.state = 'reconnecting';
-    this.commands = [];
     this.historyWaiters = [];
     this._wantClose = false;
     this._resumed = false;
@@ -78,13 +135,29 @@ export class Client extends EventEmitter {
 
   _emitEvent(event) {
     const payload = stringifyIds(event);
-    this.emit(payload.type, payload);
+    if (payload.type === 'ready') this.emit('ready', this);
+    else if (payload.type !== 'error') this.emit(payload.type, payload);
     this.emit('event', payload);
+    this._queueEvent(payload);
+  }
+
+  // EventEmitter throws when 'error' has no listener, which would end the bot's process.
+  _emitError(err) {
+    if (this.listenerCount('error') > 0) this.emit('error', err);
+    this._emitEvent({ type: 'error', error: err.toJSON() });
+  }
+
+  _queueEvent(payload) {
     if (this._waiters.length) this._waiters.shift()(payload);
-    else this._queue.push(payload);
+    else {
+      this._queue.push(payload);
+      // A bot that only uses listeners never empties this queue.
+      if (!this._pulling && this._queue.length > UNREAD_EVENTS_MAX) this._queue.shift();
+    }
   }
 
   nextEvent() {
+    this._pulling = true;
     if (this._queue.length) return Promise.resolve(this._queue.shift());
     if (this._closed) return Promise.resolve(null);
     return new Promise((resolve) => this._waiters.push(resolve));
@@ -95,6 +168,52 @@ export class Client extends EventEmitter {
       throw new FerrovynError({ kind: 'not_connected', message: 'Not connected' });
     }
     this.ws.send(JSON.stringify(obj));
+  }
+
+  _tag(frame) {
+    this._ridSeq += 1;
+    return { ...frame, rid: `r${this._ridSeq}` };
+  }
+
+  // Sends a frame and waits for the server's answer to that frame. An error with
+  // the same rid rejects it. What resolves it depends on the kind: the stored
+  // message (matched by envelope signature), voice_joined, or the ack.
+  _request(frame, { kind, timeout, ...match }) {
+    const tagged = this._tag(frame);
+    const answer = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._settle(tagged.rid, new FerrovynError({ kind: 'timeout', message: timeout }));
+      }, REPLY_TIMEOUT_MS);
+      this._pending.set(tagged.rid, { kind, ...match, timer, resolve, reject });
+    });
+    try {
+      this._sendFrame(tagged);
+    } catch (err) {
+      this._settle(tagged.rid, err);
+    }
+    return answer;
+  }
+
+  _settle(rid, err, value) {
+    const entry = this._pending.get(rid);
+    if (!entry) return;
+    this._pending.delete(rid);
+    clearTimeout(entry.timer);
+    if (err) entry.reject(err);
+    else entry.resolve(value);
+  }
+
+  _findPending(matches) {
+    for (const [rid, entry] of this._pending) {
+      if (matches(entry)) return { rid, ...entry };
+    }
+    return null;
+  }
+
+  _rejectPending(err, matches = () => true) {
+    for (const [rid, entry] of [...this._pending]) {
+      if (matches(entry)) this._settle(rid, err);
+    }
   }
 
   async _login(resumed) {
@@ -140,12 +259,16 @@ export class Client extends EventEmitter {
         });
       }
       this.session.applyAuthOk(reply);
+      this._syncServers();
       this.me = stringifyIds({
         id: reply.me.id,
         username: reply.me.username,
         displayName: reply.me.display_name,
         bot: true,
       });
+      this.user = this.me;
+      this.user.setStatus = (status) => this._setStatus(status);
+      this.user.setActivity = (name, options) => this._setActivity(name, options);
       this.state = 'connected';
       this.lastHeard = Date.now();
       const leftover = inbox.take();
@@ -159,6 +282,9 @@ export class Client extends EventEmitter {
       });
       if (this.commands.length) {
         this._sendFrame({ t: 'set_commands', commands: this.commands });
+      }
+      if (resumed && this._lastCreated > 0) {
+        this._sendFrame({ t: 'resume', since: this._lastCreated });
       }
       for (const data of leftover) this._onSocketData(data);
     } catch (err) {
@@ -248,22 +374,53 @@ export class Client extends EventEmitter {
     switch (msg.t) {
       case 'pong':
         return;
-      case 'error':
-        this._emitEvent({ type: 'serverError', error: this.redactor.error(errorFromServer(msg.message, msg.code ?? 0)).toJSON() });
+      case 'ack':
+        if (this._pending.get(msg.rid)?.kind === 'ack') this._settle(msg.rid);
+        return;
+      case 'error': {
+        const err = this.redactor.error(errorFromServer(msg.message, msg.code ?? 0, msg.retry_after_ms));
+        this._settle(msg.rid, err);
+        this._emitError(err);
+        return;
+      }
+      case 'resumed':
+        this._emitEvent({ type: 'resumed', truncated: Boolean(msg.truncated) });
+        return;
+      case 'voice_joined': {
+        const channelId = idStr(msg.channel_id);
+        const joining = this._findPending((entry) => entry.kind === 'voice' && entry.channelId === channelId);
+        if (joining) {
+          this._settle(joining.rid, null, {
+            channelId,
+            peers: (msg.peers ?? []).map(idStr),
+            livekit: msg.livekit ?? null,
+            sfu: Boolean(msg.sfu),
+          });
+        }
+        this.emit('voiceJoin', channelId);
+        return;
+      }
+      case 'voice_left':
+        this.emit('voiceLeave', idStr(msg.channel_id));
         return;
       case 'suspended':
         this._stop(new FerrovynError({ kind: 'auth', message: 'This bot account was suspended' }));
         return;
       case 'server_added':
         this.session.ingestServer(msg.server);
-        this._emitEvent({ type: 'serverAdded', server: msg.server });
+        this._syncServers();
+        const server = this.servers.get(idStr(msg.server.id));
+        this.emit('serverCreate', server);
+        this._queueEvent(server);
         return;
       case 'server_sync':
         this.session.ingestServer(msg.server);
+        this._syncServers();
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'server_removed':
         this.session.dropServer(msg.server_id);
+        this._syncServers();
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'dm_added':
@@ -281,12 +438,14 @@ export class Client extends EventEmitter {
           const alert = this.session.learnUser(msg.member.user);
           if (alert) this._emitEvent({ type: 'securityAlert', ...alert });
         }
+        this.emit('serverMemberAdd', { serverId: idStr(msg.server_id), user: publicAuthor(msg.member.user) });
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       }
       case 'member_left': {
         const server = this.session.servers.get(idNum(msg.server_id));
         if (server) server.members = (server.members ?? []).filter((m) => idNum(m.user.id) !== idNum(msg.user_id));
+        this.emit('serverMemberRemove', { serverId: idStr(msg.server_id), userId: idStr(msg.user_id) });
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       }
@@ -314,6 +473,21 @@ export class Client extends EventEmitter {
       case 'message':
         this._onStored(msg.message, false);
         return;
+      case 'message_updated':
+        this._onUpdated(msg.message);
+        return;
+      case 'message_deleted':
+        this._onDeleted(msg);
+        return;
+      case 'reaction_update':
+        this._onReaction(msg);
+        return;
+      case 'typing': {
+        const channel = new Channel(this, msg.channel_id, this.session.channelServer.get(idNum(msg.channel_id)) ?? null);
+        const user = publicAuthor(this.session.users.get(idNum(msg.user_id))?.info ?? { id: msg.user_id, username: '', display_name: '' });
+        this.emit('typingStart', channel, user);
+        return;
+      }
       case 'history':
         this._onHistory(msg);
         return;
@@ -324,68 +498,96 @@ export class Client extends EventEmitter {
     }
   }
 
-  _publicMessage(stored, body) {
+  _syncServers() {
+    this.servers = new Map();
+    for (const server of this.session.servers.values()) {
+      const id = idStr(server.id);
+      this.servers.set(id, {
+        id,
+        name: server.name,
+        channels: (server.channels ?? []).map((channel) => new Channel(this, channel.id, id)),
+      });
+    }
+  }
+
+  _remember(message) {
+    this._messages = this._messages.filter((item) => item.id !== message.id);
+    this._messages.push(message);
+    if (this._messages.length > 1000) this._messages.splice(0, this._messages.length - 1000);
+  }
+
+  _publicMessage(stored, body, skipped = []) {
     const user = this.session.users.get(idNum(stored.sender_id))?.info;
     const sid = this.session.channelServer.get(idNum(stored.channel_id));
-    return {
+    return new Message(this, {
       id: idStr(stored.id),
       channelId: idStr(stored.channel_id),
       serverId: sid == null ? null : idStr(sid),
       author: publicAuthor(user ?? { id: stored.sender_id, username: '', display_name: '' }),
-      text: body.text ?? '',
-      embeds: body.embeds ?? [],
-      attachments: (body.files ?? []).map((f, index) => ({
+      text: body.text,
+      embeds: body.embeds,
+      attachments: body.files.map((f, index) => ({
         index,
         name: f.name,
         mime: f.mime,
         size: f.size,
+        download: () => this._downloadFile(f),
       })),
-      replyTo: body.reply ? stringifyIds(body.reply) : null,
-      created: stored.created,
-      edited: stored.edited ?? null,
-    };
+      replyTo: body.reply,
+      createdTimestamp: stored.created,
+      editedTimestamp: stored.edited ?? null,
+      skipped,
+      reactions: stored.reactions ?? [],
+    });
   }
 
   _onStored(stored, fromHistory) {
     const me = idNum(this.session.me.id);
-    if (idNum(stored.sender_id) === me && !this.config.receiveOwnMessages && !fromHistory) return null;
+    const own = idNum(stored.sender_id) === me;
     let body;
     try {
-      body = this.session.openMessage(stored);
+      body = cleanBody(this.session.openMessage(stored));
     } catch (err) {
       if (String(err.message).includes('MLS')) {
-        this._emitEvent({ type: 'serverError', error: { kind: 'crypto', code: 0, message: err.message } });
+        this._emitError(new FerrovynError({ kind: 'crypto', message: err.message }));
       }
       return null;
     }
+    if (stored.created > this._lastCreated) this._lastCreated = stored.created;
+    const known = this._messages.some((item) => item.id === idStr(stored.id));
     const message = this._publicMessage(stored, body);
+    this._remember(message);
+    if (own && !fromHistory) {
+      const sent = this._findPending((entry) => entry.kind === 'send' && entry.sig === stored.envelope.sig);
+      if (sent) {
+        message.skipped = sent.skipped;
+        this._settle(sent.rid, null, message);
+      }
+    }
+    if (own && !this.config.receiveOwnMessages && !fromHistory) return message;
     if (body.command && idNum(body.command.bot) === me && !message.author.bot) {
-      const command = {
-        name: body.command.name,
-        args: stringifyIds(body.command.args ?? {}),
-        channelId: message.channelId,
-        serverId: message.serverId,
-        messageId: message.id,
-        user: message.author,
-      };
-      command.argStr = (name) => (typeof command.args[name] === 'string' ? command.args[name] : undefined);
-      command.argInt = (name) => {
-        const v = command.args[name];
-        if (typeof v === 'number') return v;
-        if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
-        return undefined;
-      };
-      command.argBool = (name) => {
-        const v = command.args[name];
-        if (typeof v === 'boolean') return v;
-        if (typeof v === 'string') return ['true', 'yes', '1'].includes(v);
-        return undefined;
-      };
-      if (!fromHistory) this._emitEvent({ type: 'command', command });
+      // A reconnect can deliver a command live and again in the resume replay.
+      if (!fromHistory && !this._seenCommands.has(message.id)) {
+        this._seenCommands.add(message.id);
+        if (this._seenCommands.size > SEEN_COMMANDS_MAX) this._seenCommands.delete(this._seenCommands.values().next().value);
+        const interaction = new CommandInteraction(this, {
+          commandName: body.command.name,
+          args: stringifyIds(body.command.args),
+          user: message.author,
+          channel: message.channel,
+          server: message.server,
+          messageId: message.id,
+        });
+        this.emit('interactionCreate', interaction);
+        this._queueEvent(interaction);
+      }
       return message;
     }
     if (body.command) return message;
-    if (!fromHistory) this._emitEvent({ type: 'message', message });
+    if (!fromHistory && !known) {
+      this.emit('messageCreate', message);
+      this._queueEvent(message);
+    }
     return message;
   }
 
@@ -428,6 +630,11 @@ export class Client extends EventEmitter {
     if (this._wantClose || this.state === 'reconnecting' || this._closed) return;
     this.state = 'reconnecting';
     try { this.ws?.close(); } catch { /* ignore */ }
+    // Resume can still replay a sent message. Nothing replays an answer to these.
+    this._rejectPending(
+      new FerrovynError({ kind: 'not_connected', message: 'The connection dropped before the server answered' }),
+      (entry) => entry.kind !== 'send',
+    );
     this._emitEvent({ type: 'disconnected', reason: this.redactor.text(reason), reconnecting: this.config.reconnect.enabled });
     if (!this.config.reconnect.enabled) {
       this._stop(new FerrovynError({ kind: 'network', message: `Disconnected: ${reason}` }));
@@ -464,6 +671,7 @@ export class Client extends EventEmitter {
     while (this._waiters.length) this._waiters.shift()(null);
     const closed = this.redactor.error(error);
     while (this.historyWaiters.length) this.historyWaiters.shift().reject(closed);
+    this._rejectPending(closed);
   }
 
   close() {
@@ -485,7 +693,7 @@ export class Client extends EventEmitter {
     }
   }
 
-  async send(channelId, outgoing) {
+  async _send(channelId, outgoing) {
     this._requireConnected();
     const msg = normalizeOutgoing(outgoing);
     const perms = this.session.permissions(channelId, this.session.me.id);
@@ -493,6 +701,95 @@ export class Client extends EventEmitter {
     if (lacking) {
       throw new FerrovynError({ kind: 'forbidden', code: 30001, message: `Missing permission: ${permissionNames(lacking).join(', ')}` });
     }
+    if (!msg.text.trim() && msg.embeds.length === 0 && msg.files.length === 0) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Message is empty' });
+    }
+    if ([...msg.text].length > this.session.textMax) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: `Messages are limited to ${this.session.textMax} characters.` });
+    }
+    if (msg.embeds.length > 10) throw new FerrovynError({ kind: 'invalid_argument', message: 'Up to 10 embeds per message' });
+    if (msg.files.length > 10) throw new FerrovynError({ kind: 'invalid_argument', message: 'Up to 10 files per message' });
+    if (msg.files.length) this._requirePerm(channelId, ATTACH_FILES);
+    await this._pace();
+    const uploaded = [];
+    for (const file of msg.files) {
+      uploaded.push(await this._uploadFile(channelId, file));
+    }
+    const body = {
+      text: msg.text,
+      ts: Date.now(),
+      embeds: msg.embeds,
+    };
+    if (uploaded.length) body.files = uploaded;
+    if (msg.replyTo) body.reply = { id: idNum(msg.replyTo.id), author: idNum(msg.replyTo.author) };
+    const { envelope, skipped } = this.session.sealForChannel(channelId, Buffer.from(JSON.stringify(body)));
+    if (msg.mentionUsers.length) envelope.mentions = { users: msg.mentionUsers };
+    const frame = { t: 'send_message', channel_id: idNum(channelId), envelope };
+    if (uploaded.length) frame.attachments = uploaded.map((file) => file.id);
+    return this._request(frame, {
+      kind: 'send',
+      sig: envelope.sig,
+      skipped,
+      timeout: 'The server did not echo the message',
+    });
+  }
+
+  async _uploadFile(channelId, file) {
+    const name = file.name ?? 'file';
+    const bytes = Buffer.isBuffer(file.data) ? file.data : Buffer.from(file.data ?? file.bytes ?? []);
+    if (!bytes.length && file.size !== 0) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'File data is empty' });
+    }
+    return uploadBytes({
+      base: httpBase(this.config.url),
+      token: this.session.httpToken,
+      channelId: idNum(channelId),
+      name,
+      mime: file.mime ?? guessMime(name),
+      bytes,
+    });
+  }
+
+  async _downloadFile(file) {
+    this._requireConnected();
+    return downloadBytes({
+      base: httpBase(this.config.url),
+      token: this.session.httpToken,
+      file,
+    });
+  }
+
+  async _joinVoice(channelId) {
+    this._requireConnected();
+    this._requirePerm(channelId, CONNECT);
+    return this._request({ t: 'join_voice', channel_id: idNum(channelId), livekit: true }, {
+      kind: 'voice',
+      channelId: idStr(channelId),
+      timeout: 'The server did not join voice',
+    });
+  }
+
+  async _leaveVoice() {
+    this._requireConnected();
+    // The server answers a leave with only an ack. voice_left means it removed the bot itself.
+    await this._request({ t: 'leave_voice' }, { kind: 'ack', timeout: 'The server did not leave voice' });
+  }
+
+  _requirePerm(channelId, bit) {
+    const perms = this.session.permissions(channelId, this.session.me.id);
+    const lacking = missing(perms, bit);
+    if (lacking) {
+      throw new FerrovynError({ kind: 'forbidden', code: 30001, message: `Missing permission: ${permissionNames(lacking).join(', ')}` });
+    }
+  }
+
+  async _edit(message, outgoing) {
+    this._requireConnected();
+    if (message.author.id !== this.user.id) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'A bot can edit only its own message' });
+    }
+    const msg = normalizeOutgoing(outgoing);
+    this._requirePerm(message.channelId, SEND_MESSAGES);
     if (!msg.text.trim() && msg.embeds.length === 0) {
       throw new FerrovynError({ kind: 'invalid_argument', message: 'Message is empty' });
     }
@@ -501,32 +798,105 @@ export class Client extends EventEmitter {
     }
     if (msg.embeds.length > 10) throw new FerrovynError({ kind: 'invalid_argument', message: 'Up to 10 embeds per message' });
     await this._pace();
-    const body = {
-      text: msg.text,
-      ts: Date.now(),
-      embeds: msg.embeds,
-    };
-    if (msg.replyTo) body.reply = { id: idNum(msg.replyTo.id), author: idNum(msg.replyTo.author) };
-    const { envelope, skipped } = this.session.sealForChannel(channelId, Buffer.from(JSON.stringify(body)));
-    if (msg.mentionUsers.length) envelope.mentions = { users: msg.mentionUsers };
-    this._sendFrame({ t: 'send_message', channel_id: idNum(channelId), envelope });
-    return { skipped };
+    const body = { text: msg.text, ts: Date.now(), embeds: msg.embeds };
+    const { envelope } = this.session.sealForChannel(message.channelId, Buffer.from(JSON.stringify(body)));
+    return this._request({ t: 'edit_message', message_id: idNum(message.id), envelope }, {
+      kind: 'edit',
+      sig: envelope.sig,
+      timeout: 'The server did not echo the edit',
+    });
   }
 
-  async reply(message, outgoing) {
-    const msg = normalizeOutgoing(outgoing);
-    msg.replyTo = { id: message.id, author: message.author?.id ?? message.author };
-    return this.send(message.channelId, msg);
-  }
-
-  async respond(command, outgoing) {
-    const msg = normalizeOutgoing(outgoing);
-    msg.replyTo = { id: command.messageId, author: command.user.id };
-    return this.send(command.channelId, msg);
-  }
-
-  async setCommands(commands) {
+  async _delete(message) {
     this._requireConnected();
+    if (message.author?.id !== this.user.id) this._requirePerm(message.channelId, MANAGE_MESSAGES);
+    await this._pace();
+    this._sendFrame(this._tag({ t: 'delete_message', message_id: idNum(message.id) }));
+  }
+
+  async _react(messageId, emoji, add) {
+    this._requireConnected();
+    const cached = this._messages.find((item) => item.id === idStr(messageId));
+    if (cached) this._requirePerm(cached.channelId, ADD_REACTIONS);
+    await this._pace();
+    this._sendFrame(this._tag({ t: 'react', message_id: idNum(messageId), emoji, add }));
+  }
+
+  async _setStatus(status) {
+    this._requireConnected();
+    if (!['online', 'idle', 'dnd', 'invisible'].includes(status)) {
+      throw new FerrovynError({ kind: 'invalid_argument', message: 'Status must be online, idle, dnd, or invisible' });
+    }
+    this._sendFrame({ t: 'set_status', status });
+  }
+
+  async _setActivity(name, options) {
+    this._requireConnected();
+    this._sendFrame({ t: 'set_activity', activity: activityPayload(name, options) });
+  }
+
+  _typing(channelId) {
+    this._requireConnected();
+    this._requirePerm(channelId, SEND_MESSAGES);
+    this._sendFrame({ t: 'typing', channel_id: idNum(channelId) });
+  }
+
+  _onUpdated(stored) {
+    let body;
+    try {
+      body = cleanBody(this.session.openMessage(stored));
+    } catch {
+      return;
+    }
+    const next = this._publicMessage(stored, body);
+    const previous = this._messages.find((item) => item.id === next.id) ?? null;
+    this._remember(next);
+    this.emit('messageUpdate', previous, next);
+    this._queueEvent({ previous, next });
+    const edit = this._findPending((entry) => entry.kind === 'edit' && entry.sig === stored.envelope.sig);
+    if (edit) this._settle(edit.rid, null, next);
+  }
+
+  _onDeleted(msg) {
+    const id = idStr(msg.message_id);
+    const cached = this._messages.find((item) => item.id === id);
+    this._messages = this._messages.filter((item) => item.id !== id);
+    const message = cached ?? new Message(this, {
+      id,
+      channelId: idStr(msg.channel_id),
+      serverId: null,
+      author: publicAuthor(null),
+      text: '',
+    });
+    if (!cached) message.text = '';
+    this.emit('messageDelete', message);
+  }
+
+  _onReaction(msg) {
+    const id = idStr(msg.message_id);
+    const cached = this._messages.find((item) => item.id === id);
+    if (cached) {
+      const userId = idStr(msg.user_id);
+      let reaction = cached.reactions.find((item) => item.emoji === msg.emoji);
+      if (msg.add) {
+        if (!reaction) {
+          reaction = { emoji: msg.emoji, userIds: [], users: { remove: () => this._react(id, msg.emoji, false) } };
+          cached.reactions.push(reaction);
+        }
+        if (!reaction.userIds.includes(userId)) reaction.userIds.push(userId);
+      } else if (reaction) {
+        reaction.userIds = reaction.userIds.filter((item) => item !== userId);
+        if (reaction.userIds.length === 0) {
+          cached.reactions = cached.reactions.filter((item) => item.emoji !== msg.emoji);
+        }
+      }
+    }
+    const reaction = { emoji: msg.emoji, messageId: id, users: { remove: () => this._react(id, msg.emoji, false) } };
+    const user = publicAuthor(this.session.users.get(idNum(msg.user_id))?.info ?? { id: msg.user_id, username: '', display_name: '' });
+    this.emit(msg.add ? 'messageReactionAdd' : 'messageReactionRemove', reaction, user);
+  }
+
+  async _setCommands(commands) {
     if (!Array.isArray(commands) || commands.length > 50) {
       throw new FerrovynError({ kind: 'invalid_argument', message: 'A bot can register up to 50 commands' });
     }
@@ -555,7 +925,7 @@ export class Client extends EventEmitter {
       return { name: c.name, description: String(c.description ?? '').slice(0, 100), options };
     });
     this.commands = cleaned;
-    this._sendFrame({ t: 'set_commands', commands: cleaned });
+    if (this.state === 'connected') this._sendFrame({ t: 'set_commands', commands: cleaned });
   }
 
   trustUserKey(userId) {

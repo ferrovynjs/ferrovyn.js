@@ -1,8 +1,7 @@
 export type Id = string;
 
-export interface ConnectOptions {
-  token: string;
-  keysPath: string;
+export interface ClientOptions {
+  keysPath?: string;
   url?: string;
   pinsPath?: string;
   reconnect?: boolean | { enabled?: boolean; initialDelayMs?: number; maxDelayMs?: number; maxAttempts?: number };
@@ -39,6 +38,29 @@ export interface OutgoingMessage {
   embeds?: Embed[];
   mentionUsers?: Id[];
   replyTo?: { id: Id; author: Id };
+  files?: { name: string; data: Uint8Array | Buffer; mime?: string }[];
+}
+
+export interface Channel {
+  id: Id;
+  serverId: Id | null;
+  server: Server | null;
+  messages: {
+    fetch(options?: { before?: Id }): Promise<{ channelId: Id; messages: Message[]; hasMore: boolean }>;
+  };
+  send(outgoing: string | OutgoingMessage): Promise<Message>;
+  sendTyping(): Promise<void> | void;
+}
+
+export interface Server {
+  id: Id;
+  name: string;
+  channels: Channel[];
+}
+
+export interface Reaction {
+  emoji: string;
+  users: { remove(): Promise<void> };
 }
 
 export interface Message {
@@ -48,10 +70,18 @@ export interface Message {
   author: Author;
   text: string;
   embeds: Embed[];
-  attachments: { index: number; name: string; mime: string; size: number }[];
+  attachments: { index: number; name: string; mime: string; size: number; download(): Promise<Uint8Array> }[];
   replyTo: { id: Id; author: Id } | null;
-  created: number;
-  edited: number | null;
+  createdTimestamp: number;
+  editedTimestamp: number | null;
+  skipped: string[];
+  reactions: Reaction[];
+  channel: Channel;
+  server: Server | null;
+  reply(outgoing: string | OutgoingMessage): Promise<Message>;
+  edit(outgoing: string | OutgoingMessage): Promise<Message>;
+  delete(): Promise<void>;
+  react(emoji: string): Promise<void>;
 }
 
 export interface CommandOption {
@@ -67,16 +97,18 @@ export interface Command {
   options?: CommandOption[];
 }
 
-export interface CommandInvocation {
-  name: string;
-  args: Record<string, unknown>;
-  channelId: Id;
-  serverId: Id | null;
-  messageId: Id;
+export interface CommandInteraction {
+  commandName: string;
   user: Author;
-  argStr(name: string): string | undefined;
-  argInt(name: string): number | undefined;
-  argBool(name: string): boolean | undefined;
+  channel: Channel;
+  server: Server | null;
+  options: {
+    getString(name: string): string | undefined;
+    getInteger(name: string): number | undefined;
+    getBoolean(name: string): boolean | undefined;
+    getUser(name: string): Id | undefined;
+  };
+  reply(outgoing: string | OutgoingMessage): Promise<Message>;
 }
 
 export class FerrovynError extends Error {
@@ -85,31 +117,52 @@ export class FerrovynError extends Error {
   retryAfterMs?: number;
 }
 
-export class Client {
-  me: { id: Id; username: string; displayName: string; bot: boolean } | null;
-  static connect(options: ConnectOptions): Promise<Client>;
-  close(): void;
-  nextEvent(): Promise<Record<string, unknown> | null>;
-  on(event: string, handler: (payload: any) => void): this;
-  state: string;
-  setCommands(commands: Command[]): Promise<void>;
-  send(channelId: Id, text: string | OutgoingMessage): Promise<{ skipped: string[] }>;
-  reply(message: Message, text: string | OutgoingMessage): Promise<{ skipped: string[] }>;
-  respond(command: CommandInvocation, text: string | OutgoingMessage): Promise<{ skipped: string[] }>;
-  trustUserKey(userId: Id): void;
-  fetchHistory(channelId: Id, before?: Id): Promise<{ channelId: Id; messages: Message[]; hasMore: boolean }>;
-  sendRaw(protocolJson: string | Record<string, unknown>): Promise<void>;
+export const ActivityType: {
+  Playing: 'playing';
+  Streaming: 'streaming';
+  Listening: 'listening';
+  Watching: 'watching';
+  Custom: 'custom';
+  Competing: 'competing';
+};
+
+export interface BotUser extends Author {
+  setStatus(status: 'online' | 'idle' | 'dnd' | 'invisible'): Promise<void>;
+  setActivity(name: string | null, options?: { type?: typeof ActivityType[keyof typeof ActivityType]; url?: string; state?: string }): Promise<void>;
 }
 
-export class Bot {
-  client: Client;
-  me: Client['me'];
-  static login(options?: Partial<ConnectOptions>): Promise<Bot>;
-  on(event: string, handler: (payload: any) => void): this;
-  command(name: string, description: string, handler: (command: CommandInvocation) => unknown, options?: CommandOption[]): this;
-  start(): Promise<this>;
-  close(): void;
+export class Client {
+  constructor(options?: ClientOptions);
+  login(token?: string): Promise<BotUser>;
+  destroy(): void;
+  user: BotUser | null;
+  servers: Map<Id, Server>;
+  application: { commands: { set(commands: Command[]): Promise<void> } };
+  /** Pulls the next event. Until the first call, only the latest 1000 events are kept. */
+  nextEvent(): Promise<Record<string, unknown> | null>;
+  on(event: string, handler: (...args: any[]) => void): this;
+  once(event: string, handler: (...args: any[]) => void): this;
+  trustUserKey(userId: Id): void;
+  sendRaw(protocolJson: string | Record<string, unknown>): Promise<void>;
+  voice: {
+    join(channelId: Id): Promise<{ channelId: Id; peers: Id[]; livekit: { url: string; token: string; region: string } | null; sfu: boolean }>;
+    leave(): Promise<void>;
+  };
 }
+
+export function createPkce(verifier?: string): { verifier: string; challenge: string; method: 'S256' };
+export function randomState(): string;
+export function authorizeUrl(site: string, request: { clientId: string; redirectUri?: string; scopes?: string[]; state?: string; codeChallenge?: string; permissions?: number }): string;
+export function oauthClient(options: { site?: string; clientId: string; clientSecret?: string }): {
+  exchangeCode(code: string, options?: { redirectUri?: string; verifier?: string }): Promise<Record<string, unknown>>;
+  refresh(refreshToken: string, options?: { scope?: string }): Promise<Record<string, unknown>>;
+  revoke(token: string): Promise<Record<string, unknown>>;
+  me(accessToken: string): Promise<Record<string, unknown>>;
+  servers(accessToken: string): Promise<Record<string, unknown>>;
+};
+export function verifySignature(publicKeyHex: string, timestamp: string, signatureHex: string, body: Uint8Array | string, now?: number): true;
+export function verifyEvent(publicKeyHex: string, headers: Record<string, string>, body: Uint8Array | string, now?: number): Record<string, unknown>;
+export function postWebhook(url: string, message: { content?: string; text?: string; username?: string }): Promise<{ id: string; channel_id: string }>;
 
 export class Identity {
   static generate(): Identity;
