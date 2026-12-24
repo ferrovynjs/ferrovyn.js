@@ -47,6 +47,54 @@ describe('Client', () => {
     }
   });
 
+  test('destroy before login stops the client', async () => {
+    const client = new Client({ keysPath: keysPath() });
+    let stops = 0;
+    client.on('stopped', () => { stops += 1; });
+    const waiting = client.nextEvent();
+    client.destroy();
+    client.destroy();
+    assert.equal(stops, 1);
+    assert.equal((await waiting).type, 'stopped');
+    assert.equal(await client.nextEvent(), null);
+  });
+
+  test('destroy works after login fails before connecting', async () => {
+    const badToken = new Client({ keysPath: keysPath() });
+    await assert.rejects(() => badToken.login('nope'), /bot token/);
+    badToken.destroy();
+
+    const badKeys = new Client({ keysPath: tmpdir(), url: 'ws://127.0.0.1:1/ws' });
+    await assert.rejects(() => badKeys.login('1.test-secret-value'));
+    badKeys.destroy();
+  });
+
+  test('login after destroy rejects without connecting', async () => {
+    const gw = await startMockGateway();
+    const fresh = new Client({ keysPath: keysPath(), url: gw.url, reconnect: false });
+    const used = new Client({ keysPath: keysPath(), url: gw.url, reconnect: false });
+    try {
+      await used.login(gw.token);
+      for (const client of [fresh, used]) {
+        client.destroy();
+        let ready = false;
+        client.on('ready', () => { ready = true; });
+        await assert.rejects(() => client.login(gw.token), (err) => {
+          assert.equal(err.kind, 'closed');
+          assert.match(err.message, /new Client/);
+          return true;
+        });
+        assert.equal(ready, false);
+      }
+    } finally {
+      for (const client of [fresh, used]) {
+        client.ws?.close();
+        clearInterval(client._tick);
+      }
+      await gw.close();
+    }
+  });
+
   test('messageCreate reply resolves to the sent message', async () => {
     const gw = await startMockGateway();
     const client = new Client({ keysPath: keysPath(), url: gw.url, reconnect: false });
