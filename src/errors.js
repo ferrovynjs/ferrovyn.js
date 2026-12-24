@@ -1,18 +1,6 @@
-export class FerrovynError extends Error {
-  constructor({ kind, code = 0, message, retryAfterMs } = {}) {
-    super(message);
-    this.name = 'FerrovynError';
-    this.kind = kind;
-    this.code = code;
-    this.retryAfterMs = retryAfterMs;
-  }
+import { FerrovynError } from '@ferrovynjs/oauth';
 
-  toJSON() {
-    const out = { kind: this.kind, code: this.code, message: this.message };
-    if (this.retryAfterMs != null) out.retryAfterMs = this.retryAfterMs;
-    return out;
-  }
-}
+export { FerrovynError };
 
 const CODES = {
   RATE_LIMITED: 10003,

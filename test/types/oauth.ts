@@ -1,3 +1,4 @@
+import * as bot from 'ferrovyn.js';
 import { FerrovynError, authorizeUrl, createPkce, oauthClient, randomState, readCallback, type Account, type Tokens } from '@ferrovynjs/oauth';
 
 const state = randomState();
@@ -23,3 +24,8 @@ try {
 authorizeUrl('https://ferrovyn.com', { clientId: 'a_1', scopes: ['messages'] });
 // @ts-expect-error clientId is missing
 oauthClient({});
+
+// ferrovyn.js exports the same things.
+const same: typeof oauth = bot.oauthClient({ clientId: 'a_1' });
+const error: FerrovynError = new bot.FerrovynError();
+console.log(same, error, bot.readCallback, bot.createPkce, bot.randomState, bot.authorizeUrl);

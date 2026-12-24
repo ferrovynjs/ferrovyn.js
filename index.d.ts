@@ -111,12 +111,6 @@ export interface CommandInteraction {
   reply(outgoing: string | OutgoingMessage): Promise<Message>;
 }
 
-export class FerrovynError extends Error {
-  kind: string;
-  code: number;
-  retryAfterMs?: number;
-}
-
 export const ActivityType: {
   Playing: 'playing';
   Streaming: 'streaming';
@@ -197,16 +191,6 @@ export class Client {
   };
 }
 
-export function createPkce(verifier?: string): { verifier: string; challenge: string; method: 'S256' };
-export function randomState(): string;
-export function authorizeUrl(site: string, request: { clientId: string; redirectUri?: string; scopes?: string[]; state?: string; codeChallenge?: string; permissions?: number }): string;
-export function oauthClient(options: { site?: string; clientId: string; clientSecret?: string }): {
-  exchangeCode(code: string, options?: { redirectUri?: string; verifier?: string }): Promise<Record<string, unknown>>;
-  refresh(refreshToken: string, options?: { scope?: string }): Promise<Record<string, unknown>>;
-  revoke(token: string): Promise<Record<string, unknown>>;
-  me(accessToken: string): Promise<Record<string, unknown>>;
-  servers(accessToken: string): Promise<Record<string, unknown>>;
-};
 export function verifySignature(publicKeyHex: string, timestamp: string, signatureHex: string, body: Uint8Array | string, now?: number): true;
 export function verifyEvent(publicKeyHex: string, headers: Record<string, string>, body: Uint8Array | string, now?: number): Record<string, unknown>;
 export function postWebhook(url: string, message: { content?: string; text?: string; username?: string }): Promise<{ id: string; channel_id: string }>;
@@ -216,3 +200,4 @@ export class Identity {
 }
 
 export { CommandBuilder, EmbedBuilder } from '@ferrovynjs/builders';
+export { FerrovynError, authorizeUrl, createPkce, oauthClient, randomState, readCallback } from '@ferrovynjs/oauth';

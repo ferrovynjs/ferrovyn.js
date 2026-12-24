@@ -90,7 +90,7 @@ const call = await client.voice.join(channelId);
 
 `examples/music-bot.js` uses it to play a folder of audio files with `/play`, `/skip` and `/stop`. `/play` joins the voice channel of whoever used it. A bot can be in one call at a time, so until the music ends, `/play` from another channel is refused.
 
-OAuth and webhook helpers are exported from `ferrovyn.js`: `createPkce`, `authorizeUrl`, `oauthClient`, `verifyEvent`, and `postWebhook`. Webhook posts are not end-to-end encrypted.
+`ferrovyn.js` also exports `verifyEvent` for app events, `postWebhook`, and everything in [`@ferrovynjs/oauth`](packages/oauth). Webhook posts are not end-to-end encrypted.
 
 Listen for `error` to see what the server refuses: `client.on('error', (err) => console.error(err.message))`. Without a listener the bot keeps running and those errors are not shown.
 
@@ -110,7 +110,7 @@ Optional environment variables:
 
 [`@ferrovynjs/voice`](packages/voice) plays music and other audio in voice channels.
 
-[`@ferrovynjs/oauth`](packages/oauth) adds "Log in with Ferrovyn" to a website or app, without a bot.
+[`@ferrovynjs/oauth`](packages/oauth) adds "Log in with Ferrovyn" to a website or app. It comes with ferrovyn.js, and also works without a bot.
 
 ## Links
 
