@@ -255,7 +255,7 @@ export class Client extends EventEmitter {
       if (reply.mls_enabled) {
         throw new FerrovynError({
           kind: 'crypto',
-          message: 'This server requires MLS encryption, which ferrovyn.js 0.0.1 does not support',
+          message: 'This server requires MLS encryption, which ferrovyn.js does not support',
         });
       }
       this.session.applyAuthOk(reply);

@@ -51,7 +51,7 @@ await client.login(process.env.FERROVYN_BOT_TOKEN);
 
 A channel can send encrypted files with `channel.send({ text: 'log', files: [{ name: 'out.txt', data: bytes }] })`. `message.attachments[0].download()` returns the decrypted bytes. File keys stay inside the encrypted message.
 
-`client.voice.join(channelId)` joins a voice channel and returns the LiveKit session the bot uses for media. `client.voice.leave()` leaves.
+`client.voice.join(channelId)` joins a voice channel and returns the LiveKit session the bot uses for media. `client.voice.leave()` leaves. A bot can also join calls in group direct messages. One-to-one calls are only for friends, so the server refuses bots there.
 
 OAuth and webhook helpers are exported from `ferrovyn.js`: `createPkce`, `authorizeUrl`, `oauthClient`, `verifyEvent`, and `postWebhook`. Webhook posts are not end-to-end encrypted.
 
