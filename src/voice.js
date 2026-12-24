@@ -49,6 +49,17 @@ export class Voice {
     if (this.#call === call) this._end();
   }
 
+  // Channels the session no longer knows are skipped, so a late frame can't bring one back.
+  channelOf(userId, serverId) {
+    this.#client._requireConnected();
+    const { servers, channelServer } = this.#client.session;
+    const user = idNum(userId);
+    const server = idNum(serverId);
+    const found = (servers.get(server)?.voice ?? []).find((state) => channelServer.get(idNum(state.channel_id)) === server
+      && state.participants.some((person) => idNum(person.user_id) === user));
+    return found ? idStr(found.channel_id) : null;
+  }
+
   async requestKey(userId) {
     this.#client._requireConnected();
     if (!this.#call) throw new FerrovynError({ kind: 'invalid_argument', message: 'The bot is not in a voice call' });
@@ -90,9 +101,17 @@ export class Voice {
     this.#client.emit('voiceLeave', channelId);
   }
 
-  _onState(state) {
+  _onState({ server_id: serverId, state }) {
+    if (!Array.isArray(state?.participants)) return;
+    const channelId = idStr(state.channel_id);
+    // Calls in direct messages have no server.
+    const server = serverId == null ? null : this.#client.session.servers.get(idNum(serverId));
+    if (server) {
+      // Newest first: someone moving can be in both channels' lists for a moment.
+      server.voice = [state, ...(server.voice ?? []).filter((other) => idStr(other.channel_id) !== channelId)];
+    }
     const call = this.#call;
-    if (!call || !Array.isArray(state?.participants) || idStr(state.channel_id) !== call.channelId) return;
+    if (channelId !== call?.channelId) return;
     const me = idNum(this.#client.session.me.id);
     const now = new Set(state.participants.map((person) => idNum(person.user_id)));
     // Without the bot in it, this list is from before it joined or after it left.
@@ -103,7 +122,6 @@ export class Voice {
     call.members = now;
     for (const id of left) call.refused.delete(id);
     this.#changeKey(call);
-    const { channelId } = call;
     for (const id of left) this.#client.emit('voiceMemberLeave', { channelId, userId: idStr(id) });
     for (const id of joined) this.#client.emit('voiceMemberJoin', { channelId, userId: idStr(id) });
   }
