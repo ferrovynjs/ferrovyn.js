@@ -1,6 +1,6 @@
 {
   "name": "@ferrovynjs/builders",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Build slash commands and embeds for Ferrovyn bots.",
   "type": "module",
   "main": "./index.js",
