@@ -106,7 +106,7 @@ Optional environment variables:
 
 ## Packages
 
-[`@ferrovynjs/builders`](packages/builders) builds slash commands and embeds step by step, and reports mistakes early. It is optional: plain objects work too.
+[`@ferrovynjs/builders`](packages/builders) builds slash commands and embeds step by step, and reports mistakes early. It comes with ferrovyn.js: `import { CommandBuilder, EmbedBuilder } from 'ferrovyn.js'`. Plain objects work too.
 
 [`@ferrovynjs/voice`](packages/voice) plays music and other audio in voice channels.
 

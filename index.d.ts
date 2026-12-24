@@ -214,3 +214,5 @@ export function postWebhook(url: string, message: { content?: string; text?: str
 export class Identity {
   static generate(): Identity;
 }
+
+export { CommandBuilder, EmbedBuilder } from '@ferrovynjs/builders';
