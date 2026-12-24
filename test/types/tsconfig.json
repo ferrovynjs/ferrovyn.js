@@ -9,8 +9,9 @@
     "paths": {
       "ferrovyn.js": ["../../index.d.ts"],
       "@ferrovynjs/builders": ["../../packages/builders/index.d.ts"],
+      "@ferrovynjs/oauth": ["../../packages/oauth/index.d.ts"],
       "@ferrovynjs/voice": ["../../packages/voice/index.d.ts"]
     }
   },
-  "files": ["bot.ts", "builders.ts", "voice.ts"]
+  "files": ["bot.ts", "builders.ts", "oauth.ts", "voice.ts"]
 }

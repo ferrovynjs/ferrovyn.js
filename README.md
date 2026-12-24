@@ -110,6 +110,8 @@ Optional environment variables:
 
 [`@ferrovynjs/voice`](packages/voice) plays music and other audio in voice channels.
 
+[`@ferrovynjs/oauth`](packages/oauth) adds "Log in with Ferrovyn" to a website or app, without a bot.
+
 ## Links
 
 - Source: [github.com/ferrovynjs/ferrovyn.js](https://github.com/ferrovynjs/ferrovyn.js)
