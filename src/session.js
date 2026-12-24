@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { verifyPublicIdentity } from './crypto.js';
-import { ADD_REACTIONS, ATTACH_FILES, channelPermissions, SEND_MESSAGES, VIEW_CHANNEL } from './perms.js';
+import { ADD_REACTIONS, ATTACH_FILES, channelPermissions, CONNECT, SEND_MESSAGES, VIEW_CHANNEL } from './perms.js';
 import { idNum, idStr } from './ids.js';
 import { FerrovynError } from './errors.js';
 
@@ -145,7 +145,7 @@ export class Session {
   permissions(channelId, userId) {
     const cid = idNum(channelId);
     if (this.dmMembers.has(cid)) {
-      return this.dmMembers.get(cid).has(idNum(userId)) ? (VIEW_CHANNEL | SEND_MESSAGES | ADD_REACTIONS | ATTACH_FILES | (1 << 14)) : 0;
+      return this.dmMembers.get(cid).has(idNum(userId)) ? (VIEW_CHANNEL | SEND_MESSAGES | CONNECT | ADD_REACTIONS | ATTACH_FILES | (1 << 14)) : 0;
     }
     const sid = this.channelServer.get(cid);
     const server = this.servers.get(sid);
@@ -176,7 +176,7 @@ export class Session {
 
   sealForChannel(channelId, plaintext) {
     if (this.mlsEnabled) {
-      throw new FerrovynError({ kind: 'crypto', message: 'This server requires MLS encryption, which ferrovyn.js 0.0.1 does not support' });
+      throw new FerrovynError({ kind: 'crypto', message: 'This server requires MLS encryption, which ferrovyn.js does not support' });
     }
     const me = idNum(this.me.id);
     const members = this.audience(channelId);
@@ -195,7 +195,7 @@ export class Session {
 
   openMessage(stored) {
     if (stored.envelope?.mls || stored.envelope?.v === 2) {
-      throw new FerrovynError({ kind: 'crypto', message: 'MLS envelope: ferrovyn.js 0.0.1 cannot decrypt MLS messages' });
+      throw new FerrovynError({ kind: 'crypto', message: 'MLS envelope: ferrovyn.js cannot decrypt MLS messages' });
     }
     if (idNum(stored.envelope.sender) !== idNum(stored.sender_id)) throw new Error('sender mismatch');
     const user = this.users.get(idNum(stored.sender_id));

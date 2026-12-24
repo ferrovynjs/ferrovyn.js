@@ -196,6 +196,14 @@ describe('requests and events', { concurrency: true }, () => {
     await assert.rejects(within(message.delete()), /manage_messages/);
   }));
 
+  test('a bot can join a voice call in a group direct message', () => withBot(async (client, gw) => {
+    const members = [1001, gw.botId].map((id) => ({ user: client.session.users.get(id).info }));
+    client._onSocketData(JSON.stringify({ t: 'dm_added', dm: { channel: { id: 77, name: 'Group' }, members } }));
+    assert.equal((await within(client.voice.join('77'))).channelId, '77');
+    client._onSocketData(JSON.stringify({ t: 'dm_added', dm: { channel: { id: 78 }, members: members.slice(0, 1) } }));
+    await assert.rejects(within(client.voice.join('78')), /connect/);
+  }));
+
   test('events nobody pulls are capped, and a program that pulls loses none', () => withBot(async (client) => {
     const flood = (from, count) => {
       for (let i = from; i < from + count; i += 1) client._onSocketData(JSON.stringify({ t: 'something_new', i }));
