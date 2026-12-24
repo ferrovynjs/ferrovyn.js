@@ -30,6 +30,8 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
   let lastStatus = null;
   let echoDelayMs = 0;
   const frames = [];
+  const refused = [];
+  const ignored = new Set();
 
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise((resolve) => wss.on('listening', resolve));
@@ -80,6 +82,12 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
       const ack = (extra = {}) => {
         if (msg.rid) socket.send(JSON.stringify({ t: 'ack', rid: msg.rid, ...extra }));
       };
+      if (ignored.has(msg.t)) return;
+      if (refused.includes(msg.t)) {
+        refused.splice(refused.indexOf(msg.t), 1);
+        socket.send(JSON.stringify({ t: 'error', message: 'refused', code: 30001, rid: msg.rid }));
+        return;
+      }
       if (msg.t === 'bot_auth') {
         try {
           verifyPublicIdentity(msg.sign_pk, msg.dh_pk, msg.key_sig);
@@ -218,7 +226,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
         return;
       }
       if (msg.t === 'leave_voice') {
-        socket.send(JSON.stringify({ t: 'voice_left', channel_id: 42 }));
+        // The server only acks a leave. voice_left means it removed the bot itself.
         ack();
       }
     });
@@ -236,6 +244,8 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     lastActivity() { return lastActivity; },
     lastStatus() { return lastStatus; },
     delayEcho(ms) { echoDelayMs = ms; },
+    refuseNext(type) { refused.push(type); },
+    ignore(type) { ignored.add(type); },
     emitServerSync(server) {
       for (const peer of sockets) peer.send(JSON.stringify({ t: 'server_sync', server }));
     },

@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { verifyPublicIdentity } from './crypto.js';
-import { channelPermissions, VIEW_CHANNEL, SEND_MESSAGES } from './perms.js';
+import { ADD_REACTIONS, ATTACH_FILES, channelPermissions, SEND_MESSAGES, VIEW_CHANNEL } from './perms.js';
 import { idNum, idStr } from './ids.js';
 import { FerrovynError } from './errors.js';
 
@@ -145,7 +145,7 @@ export class Session {
   permissions(channelId, userId) {
     const cid = idNum(channelId);
     if (this.dmMembers.has(cid)) {
-      return this.dmMembers.get(cid).has(idNum(userId)) ? (VIEW_CHANNEL | SEND_MESSAGES | (1 << 14)) : 0;
+      return this.dmMembers.get(cid).has(idNum(userId)) ? (VIEW_CHANNEL | SEND_MESSAGES | ADD_REACTIONS | ATTACH_FILES | (1 << 14)) : 0;
     }
     const sid = this.channelServer.get(cid);
     const server = this.servers.get(sid);

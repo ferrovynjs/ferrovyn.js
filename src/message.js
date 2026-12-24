@@ -15,7 +15,7 @@ export class Channel {
   }
 
   send(outgoing) {
-    return this.client._sendAndWait(this.id, outgoing);
+    return this.client._send(this.id, outgoing);
   }
 
   sendTyping() {

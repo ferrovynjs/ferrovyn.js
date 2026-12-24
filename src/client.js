@@ -14,6 +14,10 @@ import { Channel, Message } from './message.js';
 import { CommandInteraction } from './interaction.js';
 import { activityPayload } from './activity.js';
 
+const REPLY_TIMEOUT_MS = 15000;
+const UNREAD_EVENTS_MAX = 1000;
+const SEEN_COMMANDS_MAX = 1000;
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -36,6 +40,26 @@ function normalizeOutgoing(input) {
     mentionUsers: (input.mentionUsers ?? input.mention_users ?? []).map(idNum),
     replyTo: input.replyTo ?? input.reply_to ?? null,
     files: input.files ?? input.attachments ?? [],
+  };
+}
+
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const isId = (value) => /^\d+$/.test(String(value));
+
+// The server can't read a message body, so it can't check one. Anyone in the
+// channel can send any JSON here: keep only the shapes the library uses.
+function cleanBody(body) {
+  if (!isObject(body)) throw new Error('Message body is not an object');
+  const { command, reply } = body;
+  const flat = (args) => Object.fromEntries(Object.entries(args).filter(([, value]) => typeof value !== 'object'));
+  return {
+    text: typeof body.text === 'string' ? body.text : '',
+    embeds: Array.isArray(body.embeds) ? body.embeds.filter(isObject) : [],
+    files: Array.isArray(body.files) ? body.files.filter(isObject) : [],
+    reply: isObject(reply) && isId(reply.id) && isId(reply.author) ? { id: idStr(reply.id), author: idStr(reply.author) } : null,
+    command: isObject(command) && isId(command.bot) && typeof command.name === 'string'
+      ? { bot: command.bot, name: command.name, args: isObject(command.args) ? flat(command.args) : {} }
+      : null,
   };
 }
 
@@ -65,18 +89,16 @@ export class Client extends EventEmitter {
     this.user = null;
     this.servers = new Map();
     this._messages = [];
-    this._echoWaiters = [];
     this._pending = new Map();
     this._ridSeq = 0;
     this._lastCreated = 0;
-    this._voiceWaiters = [];
-    this._voiceLeave = null;
-    this._editWaiters = new Map();
     this.voice = {
       join: (channelId) => this._joinVoice(channelId),
       leave: () => this._leaveVoice(),
     };
     this._queue = [];
+    this._pulling = false;
+    this._seenCommands = new Set();
     this._waiters = [];
     this._closed = false;
     this.commands = [];
@@ -114,16 +136,28 @@ export class Client extends EventEmitter {
   _emitEvent(event) {
     const payload = stringifyIds(event);
     if (payload.type === 'ready') this.emit('ready', this);
+    else if (payload.type !== 'error') this.emit(payload.type, payload);
     this.emit('event', payload);
     this._queueEvent(payload);
   }
 
+  // EventEmitter throws when 'error' has no listener, which would end the bot's process.
+  _emitError(err) {
+    if (this.listenerCount('error') > 0) this.emit('error', err);
+    this._emitEvent({ type: 'error', error: err.toJSON() });
+  }
+
   _queueEvent(payload) {
     if (this._waiters.length) this._waiters.shift()(payload);
-    else this._queue.push(payload);
+    else {
+      this._queue.push(payload);
+      // A bot that only uses listeners never empties this queue.
+      if (!this._pulling && this._queue.length > UNREAD_EVENTS_MAX) this._queue.shift();
+    }
   }
 
   nextEvent() {
+    this._pulling = true;
     if (this._queue.length) return Promise.resolve(this._queue.shift());
     if (this._closed) return Promise.resolve(null);
     return new Promise((resolve) => this._waiters.push(resolve));
@@ -141,33 +175,45 @@ export class Client extends EventEmitter {
     return { ...frame, rid: `r${this._ridSeq}` };
   }
 
-  _watch(rid) {
-    const pending = new Promise((resolve, reject) => {
-      this._pending.set(rid, { resolve, reject });
-    });
-    pending.catch(() => {});
-    return pending;
-  }
-
-  _dispatch(frame) {
+  // Sends a frame and waits for the server's answer to that frame. An error with
+  // the same rid rejects it. What resolves it depends on the kind: the stored
+  // message (matched by envelope signature), voice_joined, or the ack.
+  _request(frame, { kind, timeout, ...match }) {
     const tagged = this._tag(frame);
-    const pending = this._watch(tagged.rid);
+    const answer = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this._settle(tagged.rid, new FerrovynError({ kind: 'timeout', message: timeout }));
+      }, REPLY_TIMEOUT_MS);
+      this._pending.set(tagged.rid, { kind, ...match, timer, resolve, reject });
+    });
     try {
       this._sendFrame(tagged);
     } catch (err) {
       this._settle(tagged.rid, err);
-      throw err;
     }
-    return pending;
+    return answer;
   }
 
-  _settle(rid, err, msg) {
-    if (!rid || !this._pending.has(rid)) return false;
-    const waiter = this._pending.get(rid);
+  _settle(rid, err, value) {
+    const entry = this._pending.get(rid);
+    if (!entry) return;
     this._pending.delete(rid);
-    if (err) waiter.reject(err);
-    else waiter.resolve(msg);
-    return true;
+    clearTimeout(entry.timer);
+    if (err) entry.reject(err);
+    else entry.resolve(value);
+  }
+
+  _findPending(matches) {
+    for (const [rid, entry] of this._pending) {
+      if (matches(entry)) return { rid, ...entry };
+    }
+    return null;
+  }
+
+  _rejectPending(err, matches = () => true) {
+    for (const [rid, entry] of [...this._pending]) {
+      if (matches(entry)) this._settle(rid, err);
+    }
   }
 
   async _login(resumed) {
@@ -329,36 +375,34 @@ export class Client extends EventEmitter {
       case 'pong':
         return;
       case 'ack':
-        this._settle(msg.rid, null, msg);
+        if (this._pending.get(msg.rid)?.kind === 'ack') this._settle(msg.rid);
         return;
       case 'error': {
         const err = this.redactor.error(errorFromServer(msg.message, msg.code ?? 0, msg.retry_after_ms));
         this._settle(msg.rid, err);
-        this.emit('error', err);
-        this._emitEvent({ type: 'error', error: err.toJSON() });
+        this._emitError(err);
         return;
       }
       case 'resumed':
         this._emitEvent({ type: 'resumed', truncated: Boolean(msg.truncated) });
         return;
       case 'voice_joined': {
-        const waiter = this._voiceWaiters.shift();
-        waiter?.resolve({
-          channelId: idStr(msg.channel_id),
-          peers: (msg.peers ?? []).map(idStr),
-          livekit: msg.livekit ?? null,
-          sfu: Boolean(msg.sfu),
-        });
-        this.emit('voiceJoin', idStr(msg.channel_id));
+        const channelId = idStr(msg.channel_id);
+        const joining = this._findPending((entry) => entry.kind === 'voice' && entry.channelId === channelId);
+        if (joining) {
+          this._settle(joining.rid, null, {
+            channelId,
+            peers: (msg.peers ?? []).map(idStr),
+            livekit: msg.livekit ?? null,
+            sfu: Boolean(msg.sfu),
+          });
+        }
+        this.emit('voiceJoin', channelId);
         return;
       }
-      case 'voice_left': {
-        const waiter = this._voiceLeave;
-        this._voiceLeave = null;
-        waiter?.resolve();
+      case 'voice_left':
         this.emit('voiceLeave', idStr(msg.channel_id));
         return;
-      }
       case 'suspended':
         this._stop(new FerrovynError({ kind: 'auth', message: 'This bot account was suspended' }));
         return;
@@ -480,16 +524,16 @@ export class Client extends EventEmitter {
       channelId: idStr(stored.channel_id),
       serverId: sid == null ? null : idStr(sid),
       author: publicAuthor(user ?? { id: stored.sender_id, username: '', display_name: '' }),
-      text: body.text ?? '',
-      embeds: body.embeds ?? [],
-      attachments: (body.files ?? []).map((f, index) => ({
+      text: body.text,
+      embeds: body.embeds,
+      attachments: body.files.map((f, index) => ({
         index,
         name: f.name,
         mime: f.mime,
         size: f.size,
         download: () => this._downloadFile(f),
       })),
-      replyTo: body.reply ? stringifyIds(body.reply) : null,
+      replyTo: body.reply,
       createdTimestamp: stored.created,
       editedTimestamp: stored.edited ?? null,
       skipped,
@@ -502,11 +546,10 @@ export class Client extends EventEmitter {
     const own = idNum(stored.sender_id) === me;
     let body;
     try {
-      body = this.session.openMessage(stored);
+      body = cleanBody(this.session.openMessage(stored));
     } catch (err) {
       if (String(err.message).includes('MLS')) {
-        this.emit('error', new FerrovynError({ kind: 'crypto', message: err.message }));
-        this._emitEvent({ type: 'error', error: { kind: 'crypto', code: 0, message: err.message } });
+        this._emitError(new FerrovynError({ kind: 'crypto', message: err.message }));
       }
       return null;
     }
@@ -514,17 +557,22 @@ export class Client extends EventEmitter {
     const known = this._messages.some((item) => item.id === idStr(stored.id));
     const message = this._publicMessage(stored, body);
     this._remember(message);
-    if (own && !fromHistory && this._echoWaiters.length) {
-      const waiter = this._echoWaiters.shift();
-      message.skipped = waiter.skipped;
-      waiter.resolve(message);
+    if (own && !fromHistory) {
+      const sent = this._findPending((entry) => entry.kind === 'send' && entry.sig === stored.envelope.sig);
+      if (sent) {
+        message.skipped = sent.skipped;
+        this._settle(sent.rid, null, message);
+      }
     }
     if (own && !this.config.receiveOwnMessages && !fromHistory) return message;
     if (body.command && idNum(body.command.bot) === me && !message.author.bot) {
-      if (!fromHistory) {
+      // A reconnect can deliver a command live and again in the resume replay.
+      if (!fromHistory && !this._seenCommands.has(message.id)) {
+        this._seenCommands.add(message.id);
+        if (this._seenCommands.size > SEEN_COMMANDS_MAX) this._seenCommands.delete(this._seenCommands.values().next().value);
         const interaction = new CommandInteraction(this, {
           commandName: body.command.name,
-          args: stringifyIds(body.command.args ?? {}),
+          args: stringifyIds(body.command.args),
           user: message.author,
           channel: message.channel,
           server: message.server,
@@ -582,6 +630,11 @@ export class Client extends EventEmitter {
     if (this._wantClose || this.state === 'reconnecting' || this._closed) return;
     this.state = 'reconnecting';
     try { this.ws?.close(); } catch { /* ignore */ }
+    // Resume can still replay a sent message. Nothing replays an answer to these.
+    this._rejectPending(
+      new FerrovynError({ kind: 'not_connected', message: 'The connection dropped before the server answered' }),
+      (entry) => entry.kind !== 'send',
+    );
     this._emitEvent({ type: 'disconnected', reason: this.redactor.text(reason), reconnecting: this.config.reconnect.enabled });
     if (!this.config.reconnect.enabled) {
       this._stop(new FerrovynError({ kind: 'network', message: `Disconnected: ${reason}` }));
@@ -618,9 +671,7 @@ export class Client extends EventEmitter {
     while (this._waiters.length) this._waiters.shift()(null);
     const closed = this.redactor.error(error);
     while (this.historyWaiters.length) this.historyWaiters.shift().reject(closed);
-    for (const waiter of this._pending.values()) waiter.reject(closed);
-    this._pending.clear();
-    while (this._voiceWaiters.length) this._voiceWaiters.shift().reject(closed);
+    this._rejectPending(closed);
   }
 
   close() {
@@ -673,11 +724,14 @@ export class Client extends EventEmitter {
     if (msg.replyTo) body.reply = { id: idNum(msg.replyTo.id), author: idNum(msg.replyTo.author) };
     const { envelope, skipped } = this.session.sealForChannel(channelId, Buffer.from(JSON.stringify(body)));
     if (msg.mentionUsers.length) envelope.mentions = { users: msg.mentionUsers };
-    const frame = this._tag({ t: 'send_message', channel_id: idNum(channelId), envelope });
+    const frame = { t: 'send_message', channel_id: idNum(channelId), envelope };
     if (uploaded.length) frame.attachments = uploaded.map((file) => file.id);
-    const failed = this._watch(frame.rid);
-    this._sendFrame(frame);
-    return { skipped, text: msg.text, failed };
+    return this._request(frame, {
+      kind: 'send',
+      sig: envelope.sig,
+      skipped,
+      timeout: 'The server did not echo the message',
+    });
   }
 
   async _uploadFile(channelId, file) {
@@ -708,91 +762,17 @@ export class Client extends EventEmitter {
   async _joinVoice(channelId) {
     this._requireConnected();
     this._requirePerm(channelId, CONNECT);
-    const joined = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this._voiceWaiters = this._voiceWaiters.filter((waiter) => waiter !== entry);
-        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not join voice' }));
-      }, 15000);
-      const entry = {
-        resolve: (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      };
-      this._voiceWaiters.push(entry);
+    return this._request({ t: 'join_voice', channel_id: idNum(channelId), livekit: true }, {
+      kind: 'voice',
+      channelId: idStr(channelId),
+      timeout: 'The server did not join voice',
     });
-    joined.catch(() => {});
-    const frame = this._tag({ t: 'join_voice', channel_id: idNum(channelId), livekit: true });
-    const failed = this._watch(frame.rid);
-    try {
-      this._sendFrame(frame);
-    } catch (err) {
-      this._settle(frame.rid, err);
-      const waiter = this._voiceWaiters.pop();
-      waiter?.reject(err);
-      throw err;
-    }
-    const rejected = failed.then(() => joined);
-    rejected.catch(() => {});
-    return Promise.race([joined, rejected]);
   }
 
   async _leaveVoice() {
     this._requireConnected();
-    const left = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        if (this._voiceLeave?.resolve === resolve) this._voiceLeave = null;
-        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not leave voice' }));
-      }, 15000);
-      this._voiceLeave = {
-        resolve: () => {
-          clearTimeout(timer);
-          resolve();
-        },
-        reject: (err) => {
-          clearTimeout(timer);
-          reject(err);
-        },
-      };
-    });
-    left.catch(() => {});
-    this._sendFrame(this._tag({ t: 'leave_voice' }));
-    return left;
-  }
-
-  async _sendAndWait(channelId, outgoing) {
-    let entry;
-    let timer;
-    const echoed = new Promise((resolve, reject) => {
-      timer = setTimeout(() => {
-        this._echoWaiters = this._echoWaiters.filter((waiter) => waiter !== entry);
-        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not echo the message' }));
-      }, 15000);
-      entry = {
-        skipped: [],
-        resolve: (message) => {
-          clearTimeout(timer);
-          resolve(message);
-        },
-      };
-      this._echoWaiters.push(entry);
-    });
-    echoed.catch(() => {});
-    try {
-      const sent = await this._send(channelId, outgoing);
-      entry.skipped = sent.skipped;
-      const rejected = sent.failed.then(() => echoed);
-      rejected.catch(() => {});
-      return await Promise.race([echoed, rejected]);
-    } catch (err) {
-      clearTimeout(timer);
-      this._echoWaiters = this._echoWaiters.filter((waiter) => waiter !== entry);
-      throw err;
-    }
+    // The server answers a leave with only an ack. voice_left means it removed the bot itself.
+    await this._request({ t: 'leave_voice' }, { kind: 'ack', timeout: 'The server did not leave voice' });
   }
 
   _requirePerm(channelId, bit) {
@@ -820,39 +800,11 @@ export class Client extends EventEmitter {
     await this._pace();
     const body = { text: msg.text, ts: Date.now(), embeds: msg.embeds };
     const { envelope } = this.session.sealForChannel(message.channelId, Buffer.from(JSON.stringify(body)));
-    let timer;
-    let entry;
-    const updated = new Promise((resolve, reject) => {
-      timer = setTimeout(() => {
-        const waiting = this._editWaiters.get(message.id) ?? [];
-        this._editWaiters.set(message.id, waiting.filter((waiter) => waiter !== entry));
-        reject(new FerrovynError({ kind: 'timeout', message: 'The server did not echo the edit' }));
-      }, 15000);
-      entry = {
-        resolve: (next) => {
-          clearTimeout(timer);
-          resolve(next);
-        },
-      };
-      const waiting = this._editWaiters.get(message.id) ?? [];
-      waiting.push(entry);
-      this._editWaiters.set(message.id, waiting);
+    return this._request({ t: 'edit_message', message_id: idNum(message.id), envelope }, {
+      kind: 'edit',
+      sig: envelope.sig,
+      timeout: 'The server did not echo the edit',
     });
-    updated.catch(() => {});
-    const frame = this._tag({ t: 'edit_message', message_id: idNum(message.id), envelope });
-    const failed = this._watch(frame.rid);
-    try {
-      this._sendFrame(frame);
-    } catch (err) {
-      this._settle(frame.rid, err);
-      clearTimeout(timer);
-      const waiting = this._editWaiters.get(message.id) ?? [];
-      this._editWaiters.set(message.id, waiting.filter((waiter) => waiter !== entry));
-      throw err;
-    }
-    const rejected = failed.then(() => updated);
-    rejected.catch(() => {});
-    return Promise.race([updated, rejected]);
   }
 
   async _delete(message) {
@@ -892,7 +844,7 @@ export class Client extends EventEmitter {
   _onUpdated(stored) {
     let body;
     try {
-      body = this.session.openMessage(stored);
+      body = cleanBody(this.session.openMessage(stored));
     } catch {
       return;
     }
@@ -901,12 +853,8 @@ export class Client extends EventEmitter {
     this._remember(next);
     this.emit('messageUpdate', previous, next);
     this._queueEvent({ previous, next });
-    const waiting = this._editWaiters.get(next.id);
-    if (waiting?.length) {
-      const waiter = waiting.shift();
-      if (!waiting.length) this._editWaiters.delete(next.id);
-      waiter.resolve(next);
-    }
+    const edit = this._findPending((entry) => entry.kind === 'edit' && entry.sig === stored.envelope.sig);
+    if (edit) this._settle(edit.rid, null, next);
   }
 
   _onDeleted(msg) {

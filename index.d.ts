@@ -138,6 +138,7 @@ export class Client {
   user: BotUser | null;
   servers: Map<Id, Server>;
   application: { commands: { set(commands: Command[]): Promise<void> } };
+  /** Pulls the next event. Until the first call, only the latest 1000 events are kept. */
   nextEvent(): Promise<Record<string, unknown> | null>;
   on(event: string, handler: (...args: any[]) => void): this;
   once(event: string, handler: (...args: any[]) => void): this;

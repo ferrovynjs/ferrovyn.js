@@ -55,6 +55,8 @@ A channel can send encrypted files with `channel.send({ text: 'log', files: [{ n
 
 OAuth and webhook helpers are exported from `ferrovyn.js`: `createPkce`, `authorizeUrl`, `oauthClient`, `verifyEvent`, and `postWebhook`. Webhook posts are not end-to-end encrypted.
 
+Listen for `error` to see what the server refuses: `client.on('error', (err) => console.error(err.message))`. Without a listener the bot keeps running and those errors are not shown.
+
 Login still needs the key file and the token. `login()` can read the token from `FERROVYN_BOT_TOKEN` or `FERROVYN_TOKEN`. Ids in events are decimal strings. Communities are servers, and message text is `message.text`.
 
 The repository includes `examples/ping-bot.js` with `/ping`, `/roll`, `/poll`, and a `hello bot` reply.
