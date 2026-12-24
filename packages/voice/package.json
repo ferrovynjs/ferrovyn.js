@@ -1,6 +1,6 @@
 {
   "name": "@ferrovynjs/voice",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Play music and other audio in Ferrovyn voice channels.",
   "type": "module",
   "main": "./index.js",
