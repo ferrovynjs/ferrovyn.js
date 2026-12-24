@@ -99,6 +99,9 @@ export class Client extends EventEmitter {
     this._seenCommands = new Set();
     this._waiters = [];
     this._closed = false;
+    // destroy() uses these, and it can run before login() or after one that failed early.
+    this.redactor = new Redactor();
+    this.historyWaiters = [];
     this.commands = [];
     this.application = {
       commands: {
@@ -108,6 +111,9 @@ export class Client extends EventEmitter {
   }
 
   async login(token) {
+    if (this._closed) {
+      throw new FerrovynError({ kind: 'closed', message: 'This client has stopped. Create a new Client to log in again' });
+    }
     const resolved = token ?? process.env.FERROVYN_BOT_TOKEN ?? process.env.FERROVYN_TOKEN;
     await this._start({ ...this.options, token: resolved });
     return this.user;
@@ -124,7 +130,6 @@ export class Client extends EventEmitter {
     this.session = new Session({ url: this.config.url, pinsPath: this.config.pinsPath, identity: this.identity });
     this.limiter = new TokenBucket(5, 1);
     this.state = 'reconnecting';
-    this.historyWaiters = [];
     this._wantClose = false;
     this._resumed = false;
     await this._login(false);

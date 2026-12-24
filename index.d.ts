@@ -167,6 +167,7 @@ export interface VoiceSession {
 export class Client {
   constructor(options?: ClientOptions);
   login(token?: string): Promise<BotUser>;
+  /** Stops the client for good. To log in again, create a new Client. */
   destroy(): void;
   user: BotUser | null;
   servers: Map<Id, Server>;
