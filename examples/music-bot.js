@@ -1,10 +1,9 @@
-// Plays the audio files of one folder in a voice channel: /play, /skip and /stop.
+// Plays the audio files of one folder in the caller's voice channel: /play, /skip and /stop.
 //
 // Besides ferrovyn.js it needs FFmpeg on the PATH and LiveKit's Node client:
 //   npm install @livekit/rtc-node@1.2.4
 //
 //   FERROVYN_BOT_TOKEN       the bot's token
-//   FERROVYN_VOICE_CHANNEL   id of the voice channel to play in
 //   MUSIC_DIR                folder with audio files (default: music)
 import { spawn } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
@@ -18,9 +17,7 @@ const RATE = 48000;
 const CHANNELS = 2;
 const FRAME_BYTES = (RATE / 50) * CHANNELS * 2; // 20 ms of 16-bit audio
 
-const voiceChannel = process.env.FERROVYN_VOICE_CHANNEL;
 const musicDir = process.env.MUSIC_DIR ?? 'music';
-if (!voiceChannel) throw new Error('Set FERROVYN_VOICE_CHANNEL to the id of a voice channel');
 
 const client = new Client({
   keysPath: process.env.FERROVYN_BOT_KEYS ?? 'bot-keys.json',
@@ -28,6 +25,7 @@ const client = new Client({
 });
 
 const queue = [];
+let playing = null; // { channelId, serverId, textChannel }: a bot can be in one call at a time
 let active = false; // the bot should be in the call
 let running = false; // run() is busy
 let media = null; // { room, source, publication } while connected
@@ -58,7 +56,7 @@ function useKey() {
 }
 
 async function connect() {
-  const call = await client.voice.join(voiceChannel);
+  const call = await client.voice.join(playing.channelId);
   if (!call.livekit) throw new Error('This call does not run on LiveKit');
   key = call.key;
   const room = new Room();
@@ -101,6 +99,12 @@ function stayConnected() {
         await connect();
       } catch (err) {
         console.error(`Could not join the call: ${err.message}`);
+        // Trying again won't help when the bot may not join, or the channel is gone.
+        if (err.kind === 'forbidden' || err.kind === 'not_found') {
+          stop();
+          playing.textChannel.send("I can't join that voice channel.").catch((failed) => console.error(failed.message));
+          return;
+        }
         await sleep(3000);
       }
     }
@@ -188,6 +192,7 @@ async function run() {
     await disconnect();
     await client.voice.leave().catch(() => {});
   }
+  playing = null;
   running = false;
 }
 
@@ -204,6 +209,11 @@ client.once('ready', async () => {
 
 client.on('interactionCreate', async (interaction) => {
   try {
+    const { server } = interaction;
+    if (!server) {
+      await interaction.reply('Use this in a server.');
+      return;
+    }
     if (interaction.commandName === 'play') {
       // Only names from the folder reach FFmpeg, never what someone typed.
       const wanted = (interaction.options.getString('song') ?? '').toLowerCase();
@@ -212,9 +222,21 @@ client.on('interactionCreate', async (interaction) => {
         await interaction.reply('No song with that name.');
         return;
       }
+      const channelId = client.voice.channelOf(interaction.user.id, server.id);
+      if (!channelId) {
+        await interaction.reply('Join a voice channel first.');
+        return;
+      }
+      if (playing && playing.channelId !== channelId) {
+        await interaction.reply("I'm already playing in another voice channel.");
+        return;
+      }
+      playing ??= { channelId, serverId: server.id, textChannel: interaction.channel };
       queue.push(song);
       run().catch((err) => console.error(err.message));
       await interaction.reply(`Added ${song}`);
+    } else if (playing?.serverId !== server.id) {
+      await interaction.reply('Nothing is playing here.');
     } else if (interaction.commandName === 'skip') {
       skip();
       await interaction.reply('Skipped.');

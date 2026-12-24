@@ -53,6 +53,16 @@ A channel can send encrypted files with `channel.send({ text: 'log', files: [{ n
 
 `client.voice.join(channelId)` joins a voice channel and returns the LiveKit session the bot uses for media. `client.voice.leave()` leaves. A bot can also join calls in group direct messages. One-to-one calls are only for friends, so the server refuses bots there.
 
+`client.voice.channelOf(userId, serverId)` tells which voice channel someone is in, so a command can join its caller:
+
+```js
+const channelId = client.voice.channelOf(interaction.user.id, interaction.server.id);
+if (channelId) await client.voice.join(channelId);
+else await interaction.reply('Join a voice channel first.');
+```
+
+It returns `null` when they are in no voice channel the bot can see in that server, and throws while the bot is not connected. `interaction.server` is `null` in direct messages.
+
 ### Voice encryption
 
 Calls are end-to-end encrypted, and the Ferrovyn app plays nothing it can't decrypt. The library makes the bot's key, sends it to the people in the call, answers people who ask for it, and replaces it whenever someone joins or leaves. Your bot gives the keys to its media client (not included):
@@ -76,7 +86,7 @@ const call = await client.voice.join(channelId);
 
 ### Music bots
 
-`examples/music-bot.js` plays a folder of audio files with `/play`, `/skip` and `/stop`, and keeps playing while people join and leave. It needs [FFmpeg](https://ffmpeg.org) and LiveKit's Node client, which ferrovyn.js does not install:
+`examples/music-bot.js` plays a folder of audio files with `/play`, `/skip` and `/stop`, and keeps playing while people join and leave. `/play` joins the voice channel of whoever used it. A bot can be in one call at a time, so until the music ends, `/play` from another channel is refused. It needs [FFmpeg](https://ffmpeg.org) and LiveKit's Node client, which ferrovyn.js does not install:
 
 ```bash
 npm install @livekit/rtc-node@1.2.4

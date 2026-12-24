@@ -391,7 +391,7 @@ export class Client extends EventEmitter {
         this.voice._onLeft(msg);
         return;
       case 'voice_state':
-        this.voice._onState(msg.state);
+        this.voice._onState(msg);
         this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'signal':

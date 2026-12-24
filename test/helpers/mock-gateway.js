@@ -30,6 +30,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
   let lastStatus = null;
   let echoDelayMs = 0;
   let voicePeers = [];
+  let voiceStates = [];
   const frames = [];
   const refused = [];
   const ignored = new Set();
@@ -62,7 +63,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
           { user: userInfo(1001, person, 'alice'), status: 'online', roles: [] },
           { user: botUser, status: 'online', roles: [] },
         ],
-        voice: [],
+        voice: voiceStates,
       }],
       dms: [],
       relationships: [],
@@ -245,6 +246,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     lastActivity() { return lastActivity; },
     lastStatus() { return lastStatus; },
     setVoicePeers(ids) { voicePeers = ids; },
+    setVoiceStates(states) { voiceStates = states; },
     delayEcho(ms) { echoDelayMs = ms; },
     refuseNext(type) { refused.push(type); },
     ignore(type) { ignored.add(type); },

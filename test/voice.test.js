@@ -284,6 +284,102 @@ describe('voice keys', { concurrency: true }, () => {
   }));
 });
 
+describe('finding the voice channel someone is in', { concurrency: true }, () => {
+  const lab = (extra = {}) => ({
+    id: 9,
+    name: 'Lab',
+    owner_id: ALICE,
+    everyone: 37870727,
+    roles: [],
+    members: [],
+    channels: [42, 43].map((id) => ({ id, server_id: 9, name: `voice ${id}`, kind: 'voice', position: 0, overrides: [] })),
+    voice: [],
+    ...extra,
+  });
+  const inVoice = (channelId, ...ids) => ({ channel_id: channelId, participants: ids.map((id) => ({ user_id: id })) });
+
+  test('people already in voice at login are found', async () => {
+    const gw = await startMockGateway();
+    gw.setVoiceStates([inVoice(42, ALICE)]);
+    const client = new Client({
+      keysPath: join(mkdtempSync(join(tmpdir(), 'ferrovyn-bot-')), 'bot-keys.json'),
+      url: gw.url,
+      reconnect: { initialDelayMs: 10, maxDelayMs: 10 },
+    });
+    client.on('error', () => {});
+    try {
+      assert.throws(() => client.voice.channelOf('1001', '9'), { kind: 'not_connected' });
+      await client.login(gw.token);
+      assert.equal(client.voice.channelOf('1001', '9'), '42');
+      assert.equal(client.voice.channelOf(ALICE, 9), '42');
+      assert.equal(client.voice.channelOf('1002', '9'), null);
+
+      // Alice leaves and Bob joins while the bot is away.
+      gw.setVoiceStates([inVoice(42, BOB)]);
+      const back = new Promise((resolve) => client.once('ready', resolve));
+      client._drop('test');
+      assert.throws(() => client.voice.channelOf('1001', '9'), { kind: 'not_connected' });
+      await back;
+      assert.equal(client.voice.channelOf('1001', '9'), null);
+      assert.equal(client.voice.channelOf('1002', '9'), '42');
+    } finally {
+      client.destroy();
+      await gw.close();
+    }
+  });
+
+  test('joining, moving and leaving are followed without the bot being in a call', () => withCall(async (client, gw, call) => {
+    call.receive({ t: 'server_sync', server: lab() });
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+    call.state([ALICE, BOB]);
+    assert.equal(client.voice.channelOf('1001', '9'), '42');
+    // The new channel's list can come before the old one's.
+    call.state([ALICE], 43);
+    assert.equal(client.voice.channelOf('1001', '9'), '43');
+    call.state([BOB]);
+    assert.equal(client.voice.channelOf('1001', '9'), '43');
+    assert.equal(client.voice.channelOf('1002', '9'), '42');
+    call.state([], 43);
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+  }));
+
+  test('a server that is added or synced brings its own list', () => withCall(async (client, gw, call) => {
+    call.receive({ t: 'server_added', server: lab({ id: 10, channels: [{ id: 50, server_id: 10, kind: 'voice' }], voice: [inVoice(50, BOB)] }) });
+    assert.equal(client.voice.channelOf('1002', '10'), '50');
+    call.state([ALICE]);
+    call.receive({ t: 'server_sync', server: lab({ voice: [inVoice(43, BOB)] }) });
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+    assert.equal(client.voice.channelOf('1002', '9'), '43');
+  }));
+
+  test('only the given server is searched', () => withCall(async (client, gw, call) => {
+    call.receive({ t: 'server_added', server: lab({ id: 10, channels: [{ id: 50, server_id: 10, kind: 'voice' }], voice: [inVoice(50, ALICE)] }) });
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+    assert.equal(client.voice.channelOf('1001', '10'), '50');
+    assert.equal(client.voice.channelOf('1001', '11'), null);
+    assert.throws(() => client.voice.channelOf('1001'), /Bad id/);
+    // Calls in direct messages have no server.
+    call.receive({ t: 'voice_state', state: inVoice(77, BOB) });
+    call.receive({ t: 'voice_state', server_id: null, state: inVoice(42, BOB) });
+    assert.equal(client.voice.channelOf('1002', '9'), null);
+  }));
+
+  test('deleted channels and removed servers are forgotten', () => withCall(async (client, gw, call) => {
+    call.receive({ t: 'server_sync', server: lab() });
+    call.state([ALICE]);
+    call.state([BOB], 43);
+    call.receive({ t: 'channel_deleted', server_id: 9, channel_id: 42 });
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+    call.state([ALICE]);
+    assert.equal(client.voice.channelOf('1001', '9'), null);
+    assert.equal(client.voice.channelOf('1002', '9'), '43');
+    call.receive({ t: 'server_removed', server_id: 9 });
+    assert.equal(client.voice.channelOf('1002', '9'), null);
+    call.state([BOB], 43);
+    assert.equal(client.voice.channelOf('1002', '9'), null);
+  }));
+});
+
 // On its own: making this many keys holds up tests that run beside it.
 describe('voice key indexes', () => {
   test('the bot never uses key index 255, which LiveKit clients refuse', () => withCall(async (client, gw, call) => {

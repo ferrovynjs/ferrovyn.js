@@ -186,6 +186,11 @@ export class Client {
   voice: {
     join(channelId: Id): Promise<VoiceSession>;
     leave(): Promise<void>;
+    /**
+     * The voice channel someone is in, or null when they are in none that the bot can see in that server.
+     * Throws while the bot is not connected.
+     */
+    channelOf(userId: Id, serverId: Id): Id | null;
     /** Asks someone in the call for their key. It arrives as `voiceKey`. */
     requestKey(userId: Id): Promise<void>;
   };
