@@ -9,7 +9,9 @@ listed in [tracker.md](tracker.md), not here.
 
 - One WebSocket per session: `wss://<host>/ws`. The hosted gateway is
   `wss://api.ferrovyn.com/ws`. Clients append `?categories=1` to say they
-  understand channel categories.
+  understand channel categories, and `activity_kinds=1` to say they can read
+  Streaming and Custom activities. Apps that omit `activity_kinds=1` are not
+  sent those kinds, including in the activity list on sign-in.
 - Every frame is a JSON **text** frame. Both directions are internally tagged
   with `"t"` in `snake_case`, e.g. `{"t":"ping"}`.
 - A frame can be up to 16 MiB (`MAX_WS_MESSAGE`). A message envelope can be up
@@ -69,15 +71,16 @@ People log in differently: password → key backup → `auth`. That flow is in
 
 - friend requests
 - creating or joining servers, invites
-- voice
 - profile, tag and badge changes
 - billing and boosts
 - managing bots and applications
-- Rich Presence activity
+- activity privacy
 - reports and staff actions
 
-Everything else follows normal permissions. Only bots may send
-`set_commands`.
+Everything else follows normal permissions, including voice. Only bots may send
+`set_commands`. A bot may send `set_activity` with Playing, Streaming,
+Listening, Watching, Custom, or Competing. Rich Presence does not need to
+be turned on for that. `set_activity_privacy` stays refused.
 
 A bot joins a server only when a member with **Manage Server** adds it
 (`add_bot`). The bot must have connected once first, so its keys exist. A
@@ -114,7 +117,13 @@ elsewhere:
 - `msg:<channel_id>` for channel and DM messages
 - `sig:<from>:<to>` for call signaling
 
-**Plaintext** is JSON `MessageBody`:
+**Call signals** are `{"t":"signal","to","envelope"}`, and arrive as
+`{"t":"signal","from","envelope"}`. The envelope is sealed only for the other
+person. Its plaintext is `{ts, data}`, where `data` is
+`{kind:"key", id, key}` (index 0 to 255, base64 of 32 bytes) or
+`{kind:"key_request"}`. A `ts` more than two minutes off is refused.
+
+**Plaintext** of a message is JSON `MessageBody`:
 
 ```
 {text, ts, files?, reply?, embeds?, command?, preview_added?}
@@ -164,11 +173,15 @@ server does. Code ranges:
 | 40001 / 40003 | not found / invalid input | `not_found` / `invalid_argument` |
 | 50000–59999 | Plus, tiers, billing | `server` |
 
-**Errors aren't correlated with requests.** There's no request id, so an
-error arrives as an event (`server_error`) and not as the result of the call
-that caused it. Ferrovyn-SDK checks permissions and pacing on the client first, so
-the common failures come back from the call itself. See the proposals in
-[tracker.md](tracker.md).
+**Request ids.** A client may put an optional `rid` (1 to 64 letters, digits,
+`-` or `_`) on any request. An error caused by that request repeats the `rid`,
+and a rate-limited error also carries `retry_after_ms`. A request that succeeds
+is answered with `{"t":"ack","rid"}`, plus `message_id` for a send. Without a
+`rid`, an error arrives as an event and can't be matched to the call.
+
+ferrovyn.js puts a `rid` on sends, edits, deletes, reactions, and voice calls.
+Leaving voice is answered only by the `ack`. `voice_left` means the server
+removed the bot.
 
 `{"t":"suspended", until, reason, …}` instead of `auth_ok`, or live, means the
 account is suspended. Ferrovyn-SDK stops with `auth`.
@@ -190,9 +203,12 @@ Ferrovyn-SDK mirrors the bot bucket. By default it waits for room
 
 ## Reconnecting
 
-There's no session resume. After a drop the client logs in again from the
-challenge and gets a fresh `auth_ok`. Messages sent while it was away aren't
-replayed: use `fetch_history`. Ferrovyn-SDK's backoff:
+After a drop the client logs in again from the challenge and gets a fresh
+`auth_ok`. It may then send `{"t":"resume","since":<unix ms>}`. The server
+replays messages created after `since` in the channels the account can read,
+then sends `{"t":"resumed","truncated":false}`. `truncated` is true when more
+messages were missed than the server replays: use `fetch_history` for the rest.
+Ferrovyn-SDK's backoff:
 
 - starts at 1 s, doubles each attempt, and caps at 30 s
 - multiplied by a random 50–100% (jitter)

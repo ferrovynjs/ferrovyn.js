@@ -25,27 +25,80 @@ Bots use the permissions the server already gives members. There are no intents 
 ## Example usage
 
 ```js
-import { Bot } from 'ferrovyn.js';
+import { ActivityType, Client } from 'ferrovyn.js';
 
-const bot = await Bot.login({
-  token: process.env.FERROVYN_BOT_TOKEN,
-  keysPath: 'bot-keys.json',
+const client = new Client({ keysPath: 'bot-keys.json' });
+
+client.once('ready', async () => {
+  await client.application.commands.set([
+    { name: 'ping', description: 'Check that the bot is alive' },
+  ]);
+  await client.user.setActivity('Ferrovyn', { type: ActivityType.Playing });
 });
 
-bot.command('ping', 'Check that the bot is alive', async (command) => {
-  await bot.client.respond(command, 'pong');
-});
-
-bot.on('message', async (event) => {
-  if (event.message.text === 'hello bot') {
-    await bot.client.reply(event.message, `Hi ${event.message.author.displayName}!`);
+client.on('messageCreate', async (message) => {
+  if (message.text === 'hello bot') {
+    await message.reply(`Hi ${message.author.displayName}!`);
   }
 });
 
-await bot.start();
+client.on('interactionCreate', async (interaction) => {
+  if (interaction.commandName === 'ping') await interaction.reply('pong');
+});
+
+await client.login(process.env.FERROVYN_BOT_TOKEN);
 ```
 
-`Client.connect({ token, keysPath })` is the lower-level API. Ids in events are decimal strings.
+A channel can send encrypted files with `channel.send({ text: 'log', files: [{ name: 'out.txt', data: bytes }] })`. `message.attachments[0].download()` returns the decrypted bytes. File keys stay inside the encrypted message.
+
+`client.voice.join(channelId)` joins a voice channel and returns the LiveKit session the bot uses for media. `client.voice.leave()` leaves. A bot can also join calls in group direct messages. One-to-one calls are only for friends, so the server refuses bots there.
+
+`client.voice.channelOf(userId, serverId)` tells which voice channel someone is in, so a command can join its caller:
+
+```js
+const channelId = client.voice.channelOf(interaction.user.id, interaction.server.id);
+if (channelId) await client.voice.join(channelId);
+else await interaction.reply('Join a voice channel first.');
+```
+
+It returns `null` when they are in no voice channel the bot can see in that server, and throws while the bot is not connected. `interaction.server` is `null` in direct messages.
+
+### Voice encryption
+
+Calls are end-to-end encrypted, and the Ferrovyn app plays nothing it can't decrypt. The library makes the bot's key, sends it to the people in the call, answers people who ask for it, and replaces it whenever someone joins or leaves. Your bot gives the keys to its media client (not included):
+
+```js
+// Listen before joining: keys can arrive before your media client is connected.
+client.on('voiceKey', ({ userId, id, key }) => { /* decrypt this person's audio with it */ });
+client.on('voiceKeyChange', ({ id, key }) => { /* encrypt the bot's audio with it from now on */ });
+
+const call = await client.voice.join(channelId);
+// Connect with call.livekit and start encrypting with call.key.key at index call.key.id.
+```
+
+- `id` is the key index, 0 to 255. `key` is 32 bytes. LiveKit's Node client refuses index 255: the bot's own keys never use it, but someone else's `voiceKey` can.
+- A bot that ignores `voiceKeyChange` goes silent for people who join later.
+- `voiceMemberJoin` and `voiceMemberLeave` give the `channelId` and `userId` of people in the bot's call.
+- `client.voice.requestKey(userId)` asks someone for their key again.
+- A person whose security key changed gets no voice key, and `error` says so. `client.trustUserKey(userId)` accepts the new one.
+- A dropped connection ends the call. Join again after `ready`.
+- Keys are never in the `event` stream. `key` is also left out when you log, spread or `JSON.stringify` these objects, so read it by name.
+
+### Music bots
+
+`examples/music-bot.js` plays a folder of audio files with `/play`, `/skip` and `/stop`, and keeps playing while people join and leave. `/play` joins the voice channel of whoever used it. A bot can be in one call at a time, so until the music ends, `/play` from another channel is refused. It needs [FFmpeg](https://ffmpeg.org) and LiveKit's Node client, which ferrovyn.js does not install:
+
+```bash
+npm install @livekit/rtc-node@1.2.4
+```
+
+Changing the key during a call needs a workaround in that version. The example has it, in `useKey`.
+
+OAuth and webhook helpers are exported from `ferrovyn.js`: `createPkce`, `authorizeUrl`, `oauthClient`, `verifyEvent`, and `postWebhook`. Webhook posts are not end-to-end encrypted.
+
+Listen for `error` to see what the server refuses: `client.on('error', (err) => console.error(err.message))`. Without a listener the bot keeps running and those errors are not shown.
+
+Login still needs the key file and the token. `login()` can read the token from `FERROVYN_BOT_TOKEN` or `FERROVYN_TOKEN`. Ids in events are decimal strings. Communities are servers, and message text is `message.text`.
 
 The repository includes `examples/ping-bot.js` with `/ping`, `/roll`, `/poll`, and a `hello bot` reply.
 
@@ -54,11 +107,6 @@ Optional environment variables:
 - `FERROVYN_BOT_TOKEN` or `FERROVYN_TOKEN`
 - `FERROVYN_BOT_KEYS` (default `bot-keys.json`)
 - `FERROVYN_URL` (default `wss://api.ferrovyn.com/ws`)
-
-```bash
-npm version patch
-git push origin main --follow-tags
-```
 
 ## Links
 

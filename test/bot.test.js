@@ -3,28 +3,28 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Bot } from '../index.js';
+import { Client } from '../index.js';
 import { startMockGateway } from './helpers/mock-gateway.js';
 
-describe('Bot', () => {
+describe('interactions', () => {
   test('registers commands and answers ping', async () => {
     const gw = await startMockGateway();
-    const bot = await Bot.login({
-      token: gw.token,
+    const client = new Client({
       keysPath: join(mkdtempSync(join(tmpdir(), 'ferrovyn-bot-')), 'bot-keys.json'),
       url: gw.url,
       reconnect: false,
     });
     try {
+      await client.login(gw.token);
       const answered = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('bot did not answer')), 2000);
-        bot.command('ping', 'Check that the bot is alive', async (command) => {
-          await bot.client.respond(command, 'pong');
+        client.on('interactionCreate', async (interaction) => {
+          const sent = await interaction.reply('pong');
           clearTimeout(timer);
-          resolve(command.name);
+          resolve(sent.text);
         });
       });
-      await bot.start();
+      await client.application.commands.set([{ name: 'ping', description: 'Check that the bot is alive' }]);
       const started = Date.now();
       while (!gw.commands.length) {
         if (Date.now() - started > 1000) throw new Error('commands were not registered');
@@ -36,7 +36,7 @@ describe('Bot', () => {
         command: { bot: gw.botId, name: 'ping', args: {} },
       }));
       await gw.sendFromPerson(gw.person.seal(1001, 'msg:42', body, gw.recipients()));
-      assert.equal(await answered, 'ping');
+      assert.equal(await answered, 'pong');
       const start = Date.now();
       let envelope = null;
       while (!envelope) {
@@ -46,10 +46,11 @@ describe('Bot', () => {
           await new Promise((resolve) => setTimeout(resolve, 10));
         }
       }
-      const plain = JSON.parse(Buffer.from(gw.person.open(1001, 'msg:42', envelope, bot.client.identity.signPk())).toString('utf8'));
+      const plain = JSON.parse(Buffer.from(gw.person.open(1001, 'msg:42', envelope, client.identity.signPk())).toString('utf8'));
       assert.equal(plain.text, 'pong');
+      assert.ok(plain.reply);
     } finally {
-      bot.close();
+      client.destroy();
       await gw.close();
     }
   });
