@@ -108,6 +108,10 @@ Optional environment variables:
 - `FERROVYN_BOT_KEYS` (default `bot-keys.json`)
 - `FERROVYN_URL` (default `wss://api.ferrovyn.com/ws`)
 
+## Packages
+
+[`@ferrovynjs/builders`](packages/builders) builds slash commands and embeds step by step, and reports mistakes early. It is optional: plain objects work too.
+
 ## Links
 
 - Source: [github.com/ferrovynjs/ferrovyn.js](https://github.com/ferrovynjs/ferrovyn.js)

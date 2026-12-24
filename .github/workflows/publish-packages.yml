@@ -1,0 +1,49 @@
+name: Publish package
+
+# Publishes one folder of packages/: the tag builders-v0.1.1 publishes packages/builders at 0.1.1.
+on:
+  push:
+    tags:
+      - '*-v[0-9]*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Check tag matches package version
+        id: package
+        run: |
+          name="${GITHUB_REF_NAME%-v*}"
+          tag="${GITHUB_REF_NAME##*-v}"
+          if ! [[ "$name" =~ ^[a-z0-9-]+$ ]] || [ ! -f "packages/$name/package.json" ]; then
+            echo "Tag $GITHUB_REF_NAME does not name a folder in packages/"
+            exit 1
+          fi
+          version="$(node -p "require('./packages/$name/package.json').version")"
+          if [ "$tag" != "$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match packages/$name version $version"
+            exit 1
+          fi
+          echo "folder=./packages/$name" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+      - run: npm test
+
+      - run: npm publish "$FOLDER"
+        env:
+          FOLDER: ${{ steps.package.outputs.folder }}
