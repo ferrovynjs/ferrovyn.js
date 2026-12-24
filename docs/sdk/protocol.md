@@ -117,7 +117,13 @@ elsewhere:
 - `msg:<channel_id>` for channel and DM messages
 - `sig:<from>:<to>` for call signaling
 
-**Plaintext** is JSON `MessageBody`:
+**Call signals** are `{"t":"signal","to","envelope"}`, and arrive as
+`{"t":"signal","from","envelope"}`. The envelope is sealed only for the other
+person. Its plaintext is `{ts, data}`, where `data` is
+`{kind:"key", id, key}` (index 0 to 255, base64 of 32 bytes) or
+`{kind:"key_request"}`. A `ts` more than two minutes off is refused.
+
+**Plaintext** of a message is JSON `MessageBody`:
 
 ```
 {text, ts, files?, reply?, embeds?, command?, preview_added?}

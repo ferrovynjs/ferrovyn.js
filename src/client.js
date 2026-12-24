@@ -7,12 +7,13 @@ import { TokenBucket } from './ratelimit.js';
 import { reconnectDelay } from './backoff.js';
 import { Redactor } from './redact.js';
 import { FerrovynError, errorFromLogin, errorFromServer, isPermanent } from './errors.js';
-import { ADD_REACTIONS, ATTACH_FILES, CONNECT, MANAGE_MESSAGES, SEND_MESSAGES, missing, permissionNames } from './perms.js';
+import { ADD_REACTIONS, ATTACH_FILES, MANAGE_MESSAGES, SEND_MESSAGES, missing, permissionNames } from './perms.js';
 import { downloadBytes, guessMime, uploadBytes } from './files.js';
 import { idNum, idStr, stringifyIds } from './ids.js';
 import { Channel, Message } from './message.js';
 import { CommandInteraction } from './interaction.js';
 import { activityPayload } from './activity.js';
+import { Voice } from './voice.js';
 
 const REPLY_TIMEOUT_MS = 15000;
 const UNREAD_EVENTS_MAX = 1000;
@@ -92,10 +93,7 @@ export class Client extends EventEmitter {
     this._pending = new Map();
     this._ridSeq = 0;
     this._lastCreated = 0;
-    this.voice = {
-      join: (channelId) => this._joinVoice(channelId),
-      leave: () => this._leaveVoice(),
-    };
+    this.voice = new Voice(this);
     this._queue = [];
     this._pulling = false;
     this._seenCommands = new Set();
@@ -386,22 +384,19 @@ export class Client extends EventEmitter {
       case 'resumed':
         this._emitEvent({ type: 'resumed', truncated: Boolean(msg.truncated) });
         return;
-      case 'voice_joined': {
-        const channelId = idStr(msg.channel_id);
-        const joining = this._findPending((entry) => entry.kind === 'voice' && entry.channelId === channelId);
-        if (joining) {
-          this._settle(joining.rid, null, {
-            channelId,
-            peers: (msg.peers ?? []).map(idStr),
-            livekit: msg.livekit ?? null,
-            sfu: Boolean(msg.sfu),
-          });
-        }
-        this.emit('voiceJoin', channelId);
+      case 'voice_joined':
+        this.voice._onJoined(msg);
         return;
-      }
       case 'voice_left':
-        this.emit('voiceLeave', idStr(msg.channel_id));
+        this.voice._onLeft(msg);
+        return;
+      case 'voice_state':
+        this.voice._onState(msg.state);
+        this._emitEvent({ type: 'raw', msg: scrub(msg) });
+        return;
+      case 'signal':
+        this.voice._onSignal(msg);
+        this._emitEvent({ type: 'raw', msg: scrub(msg) });
         return;
       case 'suspended':
         this._stop(new FerrovynError({ kind: 'auth', message: 'This bot account was suspended' }));
@@ -629,6 +624,7 @@ export class Client extends EventEmitter {
   async _drop(reason) {
     if (this._wantClose || this.state === 'reconnecting' || this._closed) return;
     this.state = 'reconnecting';
+    this.voice._end();
     try { this.ws?.close(); } catch { /* ignore */ }
     // Resume can still replay a sent message. Nothing replays an answer to these.
     this._rejectPending(
@@ -665,6 +661,7 @@ export class Client extends EventEmitter {
     if (this._closed) return;
     this._closed = true;
     this.state = 'stopped';
+    this.voice._end();
     clearInterval(this._tick);
     try { this.ws?.close(); } catch { /* ignore */ }
     this._emitEvent({ type: 'stopped', error: this.redactor.error(error).toJSON() });
@@ -757,22 +754,6 @@ export class Client extends EventEmitter {
       token: this.session.httpToken,
       file,
     });
-  }
-
-  async _joinVoice(channelId) {
-    this._requireConnected();
-    this._requirePerm(channelId, CONNECT);
-    return this._request({ t: 'join_voice', channel_id: idNum(channelId), livekit: true }, {
-      kind: 'voice',
-      channelId: idStr(channelId),
-      timeout: 'The server did not join voice',
-    });
-  }
-
-  async _leaveVoice() {
-    this._requireConnected();
-    // The server answers a leave with only an ack. voice_left means it removed the bot itself.
-    await this._request({ t: 'leave_voice' }, { kind: 'ack', timeout: 'The server did not leave voice' });
   }
 
   _requirePerm(channelId, bit) {
@@ -930,6 +911,7 @@ export class Client extends EventEmitter {
 
   trustUserKey(userId) {
     this.session.trustUserKey(userId);
+    this.voice._sendKey(idNum(userId));
   }
 
   fetchHistory(channelId, before) {
