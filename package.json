@@ -1,6 +1,6 @@
 {
   "name": "ferrovyn.js",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "JavaScript library for Ferrovyn bots. The bot holds its own keys.",
   "type": "module",
   "main": "./index.js",
@@ -38,6 +38,7 @@
     "test": "node --test test/*.test.js packages/*/test/*.test.js"
   },
   "dependencies": {
+    "@ferrovynjs/builders": "^0.1.1",
     "@noble/ciphers": "^1.2.1",
     "@noble/curves": "^1.8.1",
     "@noble/hashes": "^1.7.1",

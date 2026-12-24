@@ -86,13 +86,9 @@ const call = await client.voice.join(channelId);
 
 ### Music bots
 
-`examples/music-bot.js` plays a folder of audio files with `/play`, `/skip` and `/stop`, and keeps playing while people join and leave. `/play` joins the voice channel of whoever used it. A bot can be in one call at a time, so until the music ends, `/play` from another channel is refused. It needs [FFmpeg](https://ffmpeg.org) and LiveKit's Node client, which ferrovyn.js does not install:
+[`@ferrovynjs/voice`](packages/voice) plays audio in a voice channel and handles the keys and lost connections for you.
 
-```bash
-npm install @livekit/rtc-node@1.2.4
-```
-
-Changing the key during a call needs a workaround in that version. The example has it, in `useKey`.
+`examples/music-bot.js` uses it to play a folder of audio files with `/play`, `/skip` and `/stop`. `/play` joins the voice channel of whoever used it. A bot can be in one call at a time, so until the music ends, `/play` from another channel is refused.
 
 OAuth and webhook helpers are exported from `ferrovyn.js`: `createPkce`, `authorizeUrl`, `oauthClient`, `verifyEvent`, and `postWebhook`. Webhook posts are not end-to-end encrypted.
 
@@ -110,7 +106,9 @@ Optional environment variables:
 
 ## Packages
 
-[`@ferrovynjs/builders`](packages/builders) builds slash commands and embeds step by step, and reports mistakes early. It is optional: plain objects work too.
+[`@ferrovynjs/builders`](packages/builders) builds slash commands and embeds step by step, and reports mistakes early. It comes with ferrovyn.js: `import { CommandBuilder, EmbedBuilder } from 'ferrovyn.js'`. Plain objects work too.
+
+[`@ferrovynjs/voice`](packages/voice) plays music and other audio in voice channels.
 
 ## Links
 
