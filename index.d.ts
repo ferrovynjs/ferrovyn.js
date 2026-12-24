@@ -131,6 +131,39 @@ export interface BotUser extends Author {
   setActivity(name: string | null, options?: { type?: typeof ActivityType[keyof typeof ActivityType]; url?: string; state?: string }): Promise<void>;
 }
 
+/** A voice encryption key. `key` is not enumerable, so logging, spreading or JSON leaves it out. */
+export interface VoiceKey {
+  /** Key index, 0 to 255. */
+  id: number;
+  /** 32 bytes. */
+  readonly key: Uint8Array;
+}
+
+/** The bot's own key was replaced and sent out: encrypt with this one from now on. */
+export interface VoiceKeyChange extends VoiceKey {
+  channelId: Id;
+}
+
+/** Someone's key: use it to decrypt what they send. */
+export interface ReceivedVoiceKey extends VoiceKey {
+  channelId: Id;
+  userId: Id;
+}
+
+export interface VoiceMember {
+  channelId: Id;
+  userId: Id;
+}
+
+export interface VoiceSession {
+  channelId: Id;
+  peers: Id[];
+  livekit: { url: string; token: string; region: string } | null;
+  sfu: boolean;
+  /** The bot's first key. `voiceKeyChange` brings the next ones. */
+  key: VoiceKey;
+}
+
 export class Client {
   constructor(options?: ClientOptions);
   login(token?: string): Promise<BotUser>;
@@ -140,13 +173,21 @@ export class Client {
   application: { commands: { set(commands: Command[]): Promise<void> } };
   /** Pulls the next event. Until the first call, only the latest 1000 events are kept. */
   nextEvent(): Promise<Record<string, unknown> | null>;
+  on(event: 'voiceKey', handler: (key: ReceivedVoiceKey) => void): this;
+  on(event: 'voiceKeyChange', handler: (key: VoiceKeyChange) => void): this;
+  on(event: 'voiceMemberJoin' | 'voiceMemberLeave', handler: (member: VoiceMember) => void): this;
   on(event: string, handler: (...args: any[]) => void): this;
+  once(event: 'voiceKey', handler: (key: ReceivedVoiceKey) => void): this;
+  once(event: 'voiceKeyChange', handler: (key: VoiceKeyChange) => void): this;
+  once(event: 'voiceMemberJoin' | 'voiceMemberLeave', handler: (member: VoiceMember) => void): this;
   once(event: string, handler: (...args: any[]) => void): this;
   trustUserKey(userId: Id): void;
   sendRaw(protocolJson: string | Record<string, unknown>): Promise<void>;
   voice: {
-    join(channelId: Id): Promise<{ channelId: Id; peers: Id[]; livekit: { url: string; token: string; region: string } | null; sfu: boolean }>;
+    join(channelId: Id): Promise<VoiceSession>;
     leave(): Promise<void>;
+    /** Asks someone in the call for their key. It arrives as `voiceKey`. */
+    requestKey(userId: Id): Promise<void>;
   };
 }
 

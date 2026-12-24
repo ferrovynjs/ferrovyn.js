@@ -4,6 +4,8 @@ import { ADD_REACTIONS, ATTACH_FILES, channelPermissions, SEND_MESSAGES, VIEW_CH
 import { idNum, idStr } from './ids.js';
 import { FerrovynError } from './errors.js';
 
+// Older call signals are refused, so a recorded one can't be replayed later.
+const SIGNAL_MAX_AGE_MS = 120000;
 const SECRET_FIELDS = new Set(['http_token', 'token', 'appeal', 'secret', 'codes', 'uri']);
 
 export function scrub(value) {
@@ -204,6 +206,31 @@ export class Session {
     if (user.trust !== 'trusted' || !user.keys) throw new Error("this person's security keys are invalid");
     const pt = this.identity.open(idNum(this.me.id), `msg:${idNum(stored.channel_id)}`, stored.envelope, user.keys.signPk);
     return JSON.parse(Buffer.from(pt).toString('utf8'));
+  }
+
+  // Call signals (voice keys) are sealed for one person.
+  sealSignal(userId, data) {
+    const me = idNum(this.me.id);
+    const to = idNum(userId);
+    const user = this.users.get(to);
+    if (user?.trust !== 'trusted' || !user.keys) {
+      throw new FerrovynError({
+        kind: 'crypto',
+        message: `Can't send voice keys to ${user?.info.username ?? `user ${idStr(to)}`}: their security key is not trusted`,
+      });
+    }
+    return this.identity.seal(me, `sig:${me}:${to}`, Buffer.from(JSON.stringify({ ts: Date.now(), data })), [[to, user.keys.dhPk]]);
+  }
+
+  openSignal({ from: sender, envelope }) {
+    const from = idNum(sender);
+    if (idNum(envelope.sender) !== from) throw new Error('sender mismatch');
+    const user = this.users.get(from);
+    if (user?.trust !== 'trusted' || !user.keys) throw new Error('sender is not trusted');
+    const me = idNum(this.me.id);
+    const body = JSON.parse(this.identity.open(me, `sig:${from}:${me}`, envelope, user.keys.signPk).toString('utf8'));
+    if (!Number.isFinite(body?.ts) || Math.abs(Date.now() - body.ts) > SIGNAL_MAX_AGE_MS) throw new Error('signal is stale');
+    return body.data;
   }
 
   trustUserKey(userId) {

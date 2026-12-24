@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { Identity, verifyAuth, verifyPublicIdentity } from '../../src/crypto.js';
 
-function userInfo(id, identity, username, extra = {}) {
+export function userInfo(id, identity, username, extra = {}) {
   return {
     id,
     username,
@@ -29,6 +29,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
   let lastActivity = undefined;
   let lastStatus = null;
   let echoDelayMs = 0;
+  let voicePeers = [];
   const frames = [];
   const refused = [];
   const ignored = new Set();
@@ -219,7 +220,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
         socket.send(JSON.stringify({
           t: 'voice_joined',
           channel_id: msg.channel_id,
-          peers: [],
+          peers: voicePeers,
           livekit: { url: 'wss://livekit.test', token: 'lk-token', region: 'test' },
         }));
         ack();
@@ -243,6 +244,7 @@ export async function startMockGateway({ botId = 4242, tokenSecret = 'test-secre
     get frames() { return frames; },
     lastActivity() { return lastActivity; },
     lastStatus() { return lastStatus; },
+    setVoicePeers(ids) { voicePeers = ids; },
     delayEcho(ms) { echoDelayMs = ms; },
     refuseNext(type) { refused.push(type); },
     ignore(type) { ignored.add(type); },
